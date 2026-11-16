@@ -38,8 +38,10 @@ Sign in with `dev`.
 ## Quick start (real library)
 
 1. Get your `ndus` cookie:
-   - Sign in at <https://www.terabox.com> in a desktop browser.
-   - DevTools → **Application → Cookies → https://www.terabox.com** → copy the `ndus` value.
+   - Sign in at <https://www.terabox.com> in a desktop browser. If it redirects you to
+     `1024terabox.com` or `dubox.com`, stay on that domain and copy the cookie from there, then set
+     `TERABOX_DOMAIN` to that host (e.g. `1024terabox.com`).
+   - DevTools → **Application → Cookies → the TeraBox domain** → copy the `ndus` value.
    - Treat it like a password: it grants full access to your TeraBox account.
 2. Run locally (a `.env` file is loaded automatically, or export the vars):
 
@@ -57,6 +59,7 @@ npm start                        # http://localhost:3000
 | --- | --- | --- | --- |
 | `APP_PASSWORD` | yes (unless `MOCK=1`) | — | UI password. Server refuses to start without it. |
 | `TERABOX_NDUS` | yes for real use | — | TeraBox `ndus` cookie value. |
+| `TERABOX_DOMAIN` | no | `terabox.com` | API domain. Set to `1024terabox.com` if `terabox.com` redirects you there; copy the cookie from the same domain. |
 | `SESSION_SECRET` | recommended | random per boot | Signs session cookies and media tokens. Random means sessions reset on every restart. |
 | `TERABOX_ROOT` | no | `/` | Folder exposed as the library root. |
 | `PORT` | no | `3000` | Render sets this automatically. |
@@ -127,6 +130,7 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 | Symptom | Likely cause |
 | --- | --- |
 | Empty library / `errno 400xxx` | `TERABOX_NDUS` expired. Copy a fresh cookie and redeploy. |
+| `terabox.com` redirects to `1024terabox.com` | Copy `ndus` from `1024terabox.com` and set `TERABOX_DOMAIN=1024terabox.com`. |
 | `TeraBox CDN returned 403` | Link expired or IP-bound; reload the page. Persistent 403 usually means a stale `ndus`. |
 | “Transcoding is not available” | TeraBox refused the transcode (non-video, still processing, or account limitation). Direct playback may still work. |
 | Video won't seek | CDN ignored the Range header; try transcoding. |

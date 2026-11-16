@@ -24,6 +24,11 @@ export const cfg = {
   host: process.env.HOST ?? '0.0.0.0',
   mock,
   ndus: (process.env.TERABOX_NDUS ?? '').replace(/^ndus=/, '').trim(),
+  teraboxDomain: (process.env.TERABOX_DOMAIN ?? 'terabox.com')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^www\./i, '')
+    .replace(/\/.*$/, '') || 'terabox.com',
   root: process.env.TERABOX_ROOT?.trim() || '/',
   password: password || 'dev',
   sessionSecret: process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex'),

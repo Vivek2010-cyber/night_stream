@@ -16,7 +16,7 @@ const PASS_THROUGH_HEADERS = [
 ];
 
 function isTeraboxHost(hostname: string): boolean {
-  return /(^|\.)(terabox|dubox|1024tera|teraboxapp)\.(com|app)$/i.test(hostname);
+  return /(^|\.)(terabox|dubox|teraboxapp|1024terabox|1024tera)\.(com|app)$/i.test(hostname);
 }
 
 function mediaHeaders(url: string, extra: Record<string, string> = {}): Record<string, string> {
