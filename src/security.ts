@@ -1,0 +1,168 @@
+import type { NextFunction, Request, Response } from 'express';
+import { cfg } from './config.js';
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** Response headers applied to every route (pages, APIs, proxied media). */
+export function securityHeaders(req: Request, res: Response, next: NextFunction): void {
+  // The app ships no inline scripts and no third-party JS, so a strict CSP is
+  // workable. blob: is needed by hls.js (MediaSource + its worker).
+  res.setHeader(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "base-uri 'none'",
+      "object-src 'none'",
+      "frame-ancestors 'none'",
+      "form-action 'self'",
+      "script-src 'self'",
+      "style-src 'self'",
+      "img-src 'self' data: blob:",
+      "media-src 'self' blob:",
+      "font-src 'self'",
+      "connect-src 'self'",
+      "worker-src 'self' blob:",
+      "child-src 'self' blob:",
+      "manifest-src 'self'",
+    ].join('; '),
+  );
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader(
+    'Permissions-Policy',
+    'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
+  );
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+
+  if (!cfg.insecureCookies && (req.secure || req.headers['x-forwarded-proto'] === 'https')) {
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+  }
+
+  // Library metadata and session state must not be cached by proxies.
+  if (req.path.startsWith('/api/') && !/^\/api\/(stream|thumb|hls\/seg)\b/.test(req.path)) {
+    res.setHeader('Cache-Control', 'no-store');
+  }
+  next();
+}
+
+/**
+ * Cheap CSRF defence for state-changing API calls. SameSite=Lax already blocks
+ * cross-site form POSTs in modern browsers; this also rejects forged Origin /
+ * Sec-Fetch-Site values when a browser supplies them.
+ */
+export function csrfGuard(req: Request, res: Response, next: NextFunction): void {
+  if (SAFE_METHODS.has(req.method)) {
+    next();
+    return;
+  }
+
+  const site = req.get('sec-fetch-site');
+  if (site && site !== 'same-origin' && site !== 'none') {
+    res.status(403).json({ error: 'Cross-site request rejected' });
+    return;
+  }
+
+  const origin = req.get('origin');
+  if (origin) {
+    let host = '';
+    try {
+      host = new URL(origin).host;
+    } catch {
+      host = '';
+    }
+    const expected = req.get('host') || '';
+    if (!host || host !== expected) {
+      res.status(403).json({ error: 'Cross-site request rejected' });
+      return;
+    }
+  }
+
+  next();
+}
+
+const MEDIA_SUFFIXES = cfg.mediaHosts;
+
+/** Only TeraBox-owned hosts may be proxied, even with a valid signature. */
+export function isAllowedMediaUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  const host = url.hostname.toLowerCase();
+  return MEDIA_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+
+/** Strip session cookies and signed-URL tokens before logging an error. */
+export function redact(text: string): string {
+  return text
+    .replace(/(ndus=)[^;\s"']+/gi, '$1[redacted]')
+    .replace(/([?&](?:sign|token|dkey|auth|key)=)[^&\s"']+/gi, '$1[redacted]')
+    .replace(/(cookie:\s*)[^\n"']+/gi, '$1[redacted]');
+}
+
+/** In-memory per-IP limiter for cheap endpoints (metadata, not media segments). */
+interface Bucket {
+  count: number;
+  resetAt: number;
+}
+
+export class RateLimiter {
+  private readonly buckets = new Map<string, Bucket>();
+
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs: number,
+  ) {
+    const timer = setInterval(() => this.prune(), Math.max(windowMs, 60_000));
+    timer.unref();
+  }
+
+  private prune(): void {
+    const now = Date.now();
+    for (const [key, bucket] of this.buckets) {
+      if (bucket.resetAt <= now) this.buckets.delete(key);
+    }
+  }
+
+  /** Returns the seconds to wait when limited, or 0 when the call may proceed. */
+  hit(key: string): number {
+    const now = Date.now();
+    const bucket = this.buckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      this.buckets.set(key, { count: 1, resetAt: now + this.windowMs });
+      return 0;
+    }
+    bucket.count += 1;
+    if (bucket.count <= this.limit) return 0;
+    return Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+  }
+
+  clear(key: string): void {
+    this.buckets.delete(key);
+  }
+}
+
+/** Apply a limiter to all requests whose path matches. */
+export function limitRequests(
+  limiter: RateLimiter,
+  matches: (req: Request) => boolean,
+): (req: Request, res: Response, next: NextFunction) => void {
+  return (req, res, next) => {
+    if (!matches(req)) {
+      next();
+      return;
+    }
+    const wait = limiter.hit(req.ip || req.socket.remoteAddress || 'unknown');
+    if (wait > 0) {
+      res.setHeader('Retry-After', String(wait));
+      res.status(429).json({ error: 'Too many requests. Slow down and try again shortly.' });
+      return;
+    }
+    next();
+  };
+}

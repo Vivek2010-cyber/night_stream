@@ -24,6 +24,7 @@ Browser ──► Night_stream (Render) ──► TeraBox API (list / search / d
   deleted in TeraBox are pruned automatically the next time the home screen loads; **Clear history**
   removes them all.
 - Password-protected UI with signed HttpOnly session cookies and login rate limiting
+- Security headers, strict CSP, same-origin CSRF checks and host-allowlisted media proxying
 - Range-request streaming proxy with automatic download-link refresh
 - Signed thumbnail / HLS-segment URLs so the server is not an open proxy
 - `MOCK=1` demo mode so you can develop without a TeraBox account
@@ -65,11 +66,13 @@ npm start                        # http://localhost:3000
 | `TERABOX_NDUS` | yes for real use | — | TeraBox `ndus` cookie value. |
 | `TERABOX_DOMAIN` | no | `terabox.com` | API domain. Set to `1024terabox.com` if `terabox.com` redirects you there; copy the cookie from the same domain. A full host such as `dm.1024terabox.com` is also accepted when the session only works on that subdomain. |
 | `TERABOX_HOST` | no | `www.<domain>` | Override just the API host (e.g. `dm.1024terabox.com`) while keeping `TERABOX_DOMAIN` as the registrable domain. |
-| `SESSION_SECRET` | recommended | random per boot | Signs session cookies and media tokens. Random means sessions reset on every restart. |
+| `SESSION_SECRET` | recommended | random per boot | Signs session cookies and media tokens. Set it in production, otherwise every restart logs everyone out. |
 | `TERABOX_ROOT` | no | `/` | Folder exposed as the library root. |
 | `UPLOAD_MAX_MB` | no | `512` | Maximum size per uploaded file, in MB (1–4096). TeraBox caps free accounts at 4 GB per file. |
 | `UPLOAD_DIR` | no | `<TERABOX_ROOT>/Community` | Remote folder where UI uploads are saved. A display name creates `<dir>/<name>/`. |
 | `PORT` | no | `3000` | Render sets this automatically. |
+| `TRUST_PROXY` | no | `1` | Number of reverse proxies in front of the app (Express `trust proxy`). Keep the default on Render; set `0` if the app is exposed directly. |
+| `MEDIA_HOSTS` | no | TeraBox domains | Comma-separated allowlist of hostnames the media proxy may fetch from. Extend it only if TeraBox starts serving from a new CDN domain. |
 | `TERABOX_STREAM_UA` | no | Chrome UA | User-Agent used for CDN requests. |
 | `HLS_QUALITY` | no | `720` | Default transcode quality (`240`–`1080`). |
 | `INSECURE_COOKIES` | no | off | Set to `1` only for plain-HTTP LAN use. |
@@ -146,6 +149,41 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 - The session cookie is `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, valid 30 days, and tied to the
   current `APP_PASSWORD` (changing the password logs everyone out).
 - `MOCK=1` swaps in a three-file local library so you can test the UI and Range streaming offline.
+
+## Security
+
+What is covered out of the box:
+
+- **Sessions:** HMAC-signed `HttpOnly` cookie; the signature changes with `APP_PASSWORD`, so rotating
+  the password revokes every session. Password comparison is constant-time and hides the length.
+- **Brute force:** per-IP login limit (10 failures / 15 min) plus a global cap, `Retry-After` on 429,
+  and a general per-IP limit on metadata APIs. Media segment traffic is exempt.
+- **CSRF:** `SameSite=Lax` cookies plus an Origin / `Sec-Fetch-Site` check on every mutating request.
+- **XSS:** no inline scripts, strict CSP (`script-src 'self'`), `hls.js` is vendored and served from
+  this origin, and user-controlled strings (file names, search terms) are rendered with `textContent`.
+- **Stored content:** proxied files that are not audio/video/safe images are forced to
+  `application/octet-stream` + `Content-Disposition: attachment` with `nosniff`, so an uploaded HTML
+  or SVG file cannot run as a page on this origin.
+- **SSRF:** media, thumbnail and HLS-segment proxies only fetch allowlisted TeraBox hosts (including
+  after redirects); the signatures are short-lived and never contain the `ndus` cookie.
+- **Secrets:** the TeraBox `ndus` cookie never reaches the browser. Error logs redact cookie and
+  signed-URL values. `.env` is gitignored.
+- **Uploads:** one file per request, size cap, random temp names in a `0700` directory, orphaned temp
+  files cleaned at boot, and file names stripped of path separators/control characters.
+
+Before putting this on the internet:
+
+1. Use a long, unique `APP_PASSWORD` (12+ characters — the server warns on short ones) and share it
+   out-of-band.
+2. Set `SESSION_SECRET` to `openssl rand -hex 32` (Render's blueprint generates one).
+3. Serve over HTTPS. Do **not** set `INSECURE_COOKIES` in production.
+4. Rotate the `ndus` cookie if it has ever been pasted into chat, a screenshot, or a ticket. It is a
+   full-access credential to your TeraBox account.
+5. Keep `TRUST_PROXY=1` on Render (one proxy). Set it to `0` if you expose Node directly, otherwise a
+   client can spoof `X-Forwarded-For` and dodge the login limiter.
+6. Run `npm audit` after dependency updates; the app ships no client-side third-party code.
+
+See [SECURITY.md](SECURITY.md) for the threat model and reporting guidance.
 
 ## Troubleshooting
 

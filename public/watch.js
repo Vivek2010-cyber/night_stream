@@ -1,6 +1,6 @@
 const PROGRESS_KEY = 'night_stream.progress.v1';
 const LEGACY_PROGRESS_KEY = 'teraflix.progress.v1';
-const HLS_CDN = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js';
+const HLS_CDN = '/vendor/hls.min.js';
 
 // Keep watch progress saved under the old app name.
 function migrateProgress() {
@@ -22,7 +22,9 @@ const name = params.get('name') || `File ${fsid || '?'}`;
 const remotePath = params.get('path') || '';
 const kindHint = params.get('kind') || '';
 const size = Number(params.get('size') || 0);
-const thumb = params.get('thumb') || '';
+// Only allow posters served by this app, never an arbitrary remote URL.
+const rawThumb = params.get('thumb') || '';
+const thumb = /^\/api\/(thumb\?|stream\/)/.test(rawThumb) ? rawThumb : '';
 
 const els = {
   stage: document.getElementById('stage'),
@@ -231,7 +233,7 @@ function getHlsClass() {
       if (hlsModule) resolve(hlsModule);
       else reject(new Error('hls.js did not load'));
     };
-    script.onerror = () => reject(new Error('Could not load hls.js from the CDN'));
+    script.onerror = () => reject(new Error('Could not load the local video player module'));
     document.head.append(script);
   });
 }

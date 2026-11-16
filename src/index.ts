@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import util from 'node:util';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
@@ -14,28 +15,60 @@ import { TeraBoxProvider, joinPath, kindFor, normalizeDir } from './terabox.js';
 import type { MediaItem, Provider } from './provider.js';
 import {
   clearSession,
-  isRateLimited,
+  isAuthenticated,
   issueSession,
+  loginRetryAfter,
   noteLoginAttempt,
   requireAuth,
   signThumb,
   unsignValue,
   verifyPassword,
 } from './auth.js';
+import { csrfGuard, limitRequests, RateLimiter, redact, securityHeaders } from './security.js';
 import { rewritePlaylist, streamHlsAsset, streamMedia, streamThumb } from './stream.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
+const viewsDir = path.resolve(here, '../views');
 
 const provider: Provider = cfg.mock ? new MockProvider() : new TeraBoxProvider();
 const app = express();
 
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', cfg.trustProxy as any);
+app.use(securityHeaders);
+app.use('/api', csrfGuard);
 app.use(express.json({ limit: '32kb' }));
 
 const uploadTmpDir = path.join(os.tmpdir(), 'night-stream-uploads');
-fs.mkdirSync(uploadTmpDir, { recursive: true });
+fs.mkdirSync(uploadTmpDir, { recursive: true, mode: 0o700 });
+
+// Remove temp files left behind by interrupted uploads (older than a day).
+try {
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  for (const entry of fs.readdirSync(uploadTmpDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = path.join(uploadTmpDir, entry.name);
+    try {
+      if (fs.statSync(file).mtimeMs < cutoff) fs.rmSync(file, { force: true });
+    } catch {
+      /* ignore */
+    }
+  }
+} catch {
+  /* best effort */
+}
+
+// Metadata APIs are cheap but hit TeraBox; keep a friend from hammering the
+// account. Media segments and file downloads are excluded (playback needs them).
+const apiLimiter = new RateLimiter(120, 60_000);
+app.use(
+  limitRequests(apiLimiter, (req) => {
+    if (!req.path.startsWith('/api/')) return false;
+    if (req.path === '/api/login') return false;
+    return !/^\/api\/(stream|thumb|hls\/seg)\b/.test(req.path);
+  }),
+);
 
 const upload = multer({
   storage: multer.diskStorage({
@@ -53,17 +86,25 @@ app.get('/healthz', (_req, res) => {
   res.json({ ok: true, mock: cfg.mock });
 });
 
-app.get('/login', (_req, res) => {
-  res.sendFile(path.join(publicDir, 'login.html'));
+app.get('/login', (req, res) => {
+  if (isAuthenticated(req)) {
+    res.redirect('/');
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(viewsDir, 'login.html'));
 });
 
 app.post('/api/login', (req: Request, res: Response) => {
-  if (isRateLimited(req)) {
+  const wait = loginRetryAfter(req);
+  if (wait > 0) {
+    res.setHeader('Retry-After', String(wait));
     res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.' });
     return;
   }
 
-  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const raw = typeof req.body?.password === 'string' ? req.body.password : '';
+  const password = raw.slice(0, 512);
   if (!verifyPassword(password)) {
     noteLoginAttempt(req, false);
     res.status(401).json({ error: 'Wrong password' });
@@ -75,8 +116,10 @@ app.post('/api/login', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// Static assets are harmless without a session (the HTML pages are not served here).
-app.use(express.static(publicDir, { index: false, maxAge: '1h', etag: true }));
+// Static assets are harmless without a session. HTML lives in views/ and is only
+// served by the authenticated routes below, so /index.html cannot be loaded by
+// someone who does not know the password.
+app.use(express.static(publicDir, { index: false, maxAge: 0, etag: true, dotfiles: 'deny' }));
 
 // ------------------------------------------------------------- everything else
 app.use(requireAuth);
@@ -88,12 +131,12 @@ app.post('/api/logout', (_req, res) => {
 
 app.get('/', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(path.join(publicDir, 'index.html'));
+  res.sendFile(path.join(viewsDir, 'index.html'));
 });
 
 app.get('/watch', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(path.join(publicDir, 'watch.html'));
+  res.sendFile(path.join(viewsDir, 'watch.html'));
 });
 
 function libraryRoot(): string {
@@ -112,6 +155,24 @@ function resolveDir(input: unknown): string {
     throw new HttpError(400, `Directory is outside the library root (${root})`);
   }
   return dir;
+}
+
+/** HLS takes a full file path, so validate it with the same root confinement. */
+function resolveRemotePath(input: unknown): string {
+  const raw = typeof input === 'string' ? input.trim() : '';
+  if (!raw || raw.length > 1024 || /[\u0000-\u001f\u007f]/.test(raw)) {
+    throw new HttpError(400, 'Invalid file path');
+  }
+  const parts = `/${raw}`.replace(/\/+/g, '/').split('/').filter(Boolean);
+  if (parts.some((part) => part === '.' || part === '..')) {
+    throw new HttpError(400, 'Invalid file path');
+  }
+  const full = `/${parts.join('/')}`;
+  const root = libraryRoot();
+  if (root !== '/' && full !== root && !full.startsWith(`${root}/`)) {
+    throw new HttpError(400, `File is outside the library root (${root})`);
+  }
+  return full;
 }
 
 class HttpError extends Error {
@@ -212,7 +273,7 @@ app.get('/api/library', async (req, res) => {
 });
 
 app.get('/api/search', async (req, res) => {
-  const term = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const term = (typeof req.query.q === 'string' ? req.query.q.trim() : '').slice(0, 200);
   if (!term) {
     res.json({ q: '', items: [] });
     return;
@@ -300,13 +361,9 @@ app.head('/api/stream/:fsid', async (req, res) => {
 });
 
 app.get('/api/hls', async (req, res) => {
-  const remotePath = typeof req.query.p === 'string' ? req.query.p : '';
-  if (!remotePath.startsWith('/')) {
-    res.status(400).json({ error: 'Missing file path' });
-    return;
-  }
+  const remotePath = resolveRemotePath(req.query.p);
 
-  const quality = typeof req.query.q === 'string' ? req.query.q : cfg.hlsQuality;
+  const quality = typeof req.query.q === 'string' ? req.query.q.slice(0, 4) : cfg.hlsQuality;
   try {
     const playlist = await provider.hls(remotePath, quality);
     res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
@@ -360,14 +417,17 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
       error.code === 'LIMIT_FILE_SIZE'
         ? `File is too large. The limit is ${cfg.uploadMaxMB} MB per file.`
         : `Upload failed: ${error.message}`;
+  } else if (error instanceof SyntaxError && 'body' in error) {
+    status = 400;
+    message = 'Invalid JSON body';
   }
 
-  if (status >= 500) console.error('[error]', error);
+  if (status >= 500) console.error('[error]', redact(util.inspect(error, { depth: 4 })));
   if (res.headersSent) {
     res.end();
     return;
   }
-  res.status(status).json({ error: message });
+  res.status(status).json({ error: redact(message) });
 });
 
 const server = app.listen(cfg.port, cfg.host, () => {

@@ -6,6 +6,7 @@ import { cfg } from './config.js';
 import type { Provider } from './provider.js';
 import { signSegment } from './auth.js';
 import { fixtureRoot } from './mock.js';
+import { isAllowedMediaUrl } from './security.js';
 
 const PASS_THROUGH_HEADERS = [
   'content-type',
@@ -17,6 +18,27 @@ const PASS_THROUGH_HEADERS = [
 
 function isTeraboxHost(hostname: string): boolean {
   return /(^|\.)(terabox|dubox|teraboxapp|1024terabox|1024tera)\.(com|app)$/i.test(hostname);
+}
+
+/** Content types that are safe to render inline (SVG/HTML/JS are not). */
+function isInlineMediaType(contentType: string): boolean {
+  const type = contentType.split(';')[0].trim().toLowerCase();
+  if (!type) return false;
+  if (type.startsWith('video/') || type.startsWith('audio/')) return true;
+  return /^image\/(png|jpe?g|gif|webp|bmp|avif|heic)$/.test(type);
+}
+
+function hardenProxiedResponse(res: Response, contentType: string): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  // If a file is opened directly, make sure it cannot execute as a document.
+  res.setHeader('Content-Security-Policy', 'sandbox');
+  if (!isInlineMediaType(contentType)) {
+    res.setHeader('Content-Type', 'application/octet-stream');
+    const existing = res.getHeader('Content-Disposition');
+    if (typeof existing !== 'string' || !/\battachment\b/i.test(existing)) {
+      res.setHeader('Content-Disposition', 'attachment');
+    }
+  }
 }
 
 function mediaHeaders(url: string, extra: Record<string, string> = {}): Record<string, string> {
@@ -102,6 +124,10 @@ export async function streamMedia(req: Request, res: Response, provider: Provide
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const url = await provider.dlink(fsid);
+    if (!isAllowedMediaUrl(url)) {
+      res.status(502).json({ error: 'TeraBox returned an unexpected download host' });
+      return;
+    }
 
     currentAbort = new AbortController();
     const headers = mediaHeaders(url, range ? { range } : {});
@@ -123,6 +149,12 @@ export async function streamMedia(req: Request, res: Response, provider: Provide
       throw error;
     }
 
+    if (!isAllowedMediaUrl(upstream.url)) {
+      await upstream.body?.cancel().catch(() => {});
+      res.status(502).json({ error: 'TeraBox redirected to an unexpected host' });
+      return;
+    }
+
     if ([403, 404, 410].includes(upstream.status) && attempt === 0) {
       provider.forgetDlink(fsid);
       await upstream.body?.cancel().catch(() => {});
@@ -140,6 +172,7 @@ export async function streamMedia(req: Request, res: Response, provider: Provide
 
     res.status(upstream.status);
     copyHeaders(upstream, res, download ? filename ?? `night_stream-${fsid}` : undefined);
+    hardenProxiedResponse(res, upstream.headers.get('content-type') ?? '');
 
     if (isHead) {
       res.end();
@@ -167,7 +200,7 @@ export async function streamThumb(res: Response, url: string): Promise<void> {
     return;
   }
 
-  if (!/^https?:\/\//i.test(url)) {
+  if (!isAllowedMediaUrl(url)) {
     res.status(400).json({ error: 'Invalid thumbnail URL' });
     return;
   }
@@ -187,21 +220,40 @@ export async function streamThumb(res: Response, url: string): Promise<void> {
     throw error;
   }
 
+  if (!isAllowedMediaUrl(upstream.url)) {
+    await upstream.body?.cancel().catch(() => {});
+    res.status(502).json({ error: 'Thumbnail redirected to an unexpected host' });
+    return;
+  }
+
   if (!upstream.ok) {
     res.status(upstream.status === 404 ? 404 : 502).end();
     return;
   }
 
+  const contentType = upstream.headers.get('content-type') ?? '';
+  if (!/^image\//i.test(contentType)) {
+    await upstream.body?.cancel().catch(() => {});
+    res.status(502).json({ error: 'Thumbnail was not an image' });
+    return;
+  }
+
   res.status(200);
-  res.setHeader('Content-Type', upstream.headers.get('content-type') ?? 'image/jpeg');
+  res.setHeader('Content-Type', contentType);
   const length = upstream.headers.get('content-length');
   if (length) res.setHeader('Content-Length', length);
   res.setHeader('Cache-Control', 'private, max-age=86400');
+  hardenProxiedResponse(res, contentType);
   pipeBody(upstream.body, res);
 }
 
 /** Streams an HLS segment or key, validating our signature to avoid an open proxy. */
 export async function streamHlsAsset(req: Request, res: Response, url: string): Promise<void> {
+  if (!isAllowedMediaUrl(url)) {
+    res.status(400).json({ error: 'Invalid segment URL' });
+    return;
+  }
+
   const abort = new AbortController();
   res.on('close', () => abort.abort());
 
@@ -218,6 +270,12 @@ export async function streamHlsAsset(req: Request, res: Response, url: string): 
     throw error;
   }
 
+  if (!isAllowedMediaUrl(upstream.url)) {
+    await upstream.body?.cancel().catch(() => {});
+    res.status(502).json({ error: 'Segment redirected to an unexpected host' });
+    return;
+  }
+
   if (!upstream.ok && upstream.status !== 206) {
     res.status(502).json({ error: `Media segment returned ${upstream.status}` });
     return;
@@ -229,6 +287,7 @@ export async function streamHlsAsset(req: Request, res: Response, url: string): 
     if (value) res.setHeader(header, value);
   }
   res.setHeader('Cache-Control', 'private, max-age=3600');
+  hardenProxiedResponse(res, upstream.headers.get('content-type') ?? '');
 
   if (req.method === 'HEAD') {
     res.end();

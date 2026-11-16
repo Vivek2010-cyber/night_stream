@@ -24,5 +24,7 @@ services:
       # dm.1024terabox.com. Change back to terabox.com if TeraBox changes this.
       - key: TERABOX_DOMAIN
         value: dm.1024terabox.com
+      - key: TRUST_PROXY
+        value: 1
       - key: NODE_ENV
         value: production

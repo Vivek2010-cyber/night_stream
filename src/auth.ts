@@ -4,8 +4,10 @@ import { cfg } from './config.js';
 
 const COOKIE_NAME = 'night_stream_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const LOGIN_WINDOW_MS = 10 * 60 * 1000;
-const LOGIN_MAX_ATTEMPTS = 12;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+// Stops a distributed brute-force from hammering the shared password.
+const LOGIN_GLOBAL_MAX = 500;
 
 function hmac(data: string): string {
   return crypto.createHmac('sha256', cfg.sessionSecret).update(data).digest('base64url');
@@ -24,12 +26,20 @@ function passwordTag(): string {
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
+  // Null prototype so a `__proto__` cookie cannot mutate the object prototype.
+  const out: Record<string, string> = Object.create(null);
   if (!header) return out;
   for (const part of header.split(';')) {
     const idx = part.indexOf('=');
     if (idx < 0) continue;
-    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    const name = part.slice(0, idx).trim();
+    if (!name || name === '__proto__' || name === 'constructor' || name === 'prototype') continue;
+    const value = part.slice(idx + 1).trim();
+    try {
+      out[name] = decodeURIComponent(value);
+    } catch {
+      out[name] = value; // malformed percent-encoding: use the raw value
+    }
   }
   return out;
 }
@@ -86,20 +96,33 @@ export function requireAuth(req: Request, res: Response, next: () => void): void
 }
 
 const attempts = new Map<string, { count: number; resetAt: number }>();
+let globalWindow = { count: 0, resetAt: 0 };
+
+const pruneTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of attempts) {
+    if (entry.resetAt <= now) attempts.delete(key);
+  }
+}, LOGIN_WINDOW_MS);
+pruneTimer.unref();
 
 function clientKey(req: Request): string {
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
-export function isRateLimited(req: Request): boolean {
-  const key = clientKey(req);
-  const entry = attempts.get(key);
-  if (!entry) return false;
-  if (entry.resetAt <= Date.now()) {
-    attempts.delete(key);
-    return false;
+/** Returns 0 when a login may proceed, or the seconds to wait when limited. */
+export function loginRetryAfter(req: Request): number {
+  const now = Date.now();
+  if (globalWindow.resetAt <= now) globalWindow = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+
+  const entry = attempts.get(clientKey(req));
+  if (entry && entry.resetAt > now && entry.count >= LOGIN_MAX_ATTEMPTS) {
+    return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
   }
-  return entry.count >= LOGIN_MAX_ATTEMPTS;
+  if (globalWindow.count >= LOGIN_GLOBAL_MAX) {
+    return Math.max(1, Math.ceil((globalWindow.resetAt - now) / 1000));
+  }
+  return 0;
 }
 
 export function noteLoginAttempt(req: Request, success: boolean): void {
@@ -109,6 +132,9 @@ export function noteLoginAttempt(req: Request, success: boolean): void {
     return;
   }
   const now = Date.now();
+  if (globalWindow.resetAt <= now) globalWindow = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+  globalWindow.count += 1;
+
   const entry = attempts.get(key);
   if (!entry || entry.resetAt <= now) {
     attempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
@@ -117,8 +143,14 @@ export function noteLoginAttempt(req: Request, success: boolean): void {
   }
 }
 
+/**
+ * Constant-time password check. Hashing both sides first hides the password's
+ * length, which comparing raw buffers would leak through the early length check.
+ */
 export function verifyPassword(candidate: string): boolean {
-  return safeEqual(candidate, cfg.password);
+  const given = crypto.createHash('sha256').update(candidate).digest();
+  const expected = crypto.createHash('sha256').update(cfg.password).digest();
+  return crypto.timingSafeEqual(given, expected);
 }
 
 /** Signs arbitrary values (thumbnail / HLS segment URLs) with an expiry. */

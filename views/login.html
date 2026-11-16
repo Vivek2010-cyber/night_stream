@@ -37,39 +37,6 @@
       </p>
     </main>
 
-    <script>
-      const form = document.getElementById('loginForm');
-      const input = document.getElementById('password');
-      const button = document.getElementById('submitBtn');
-      const error = document.getElementById('error');
-
-      function safeNext() {
-        const next = new URLSearchParams(location.search).get('next') || '/';
-        return next.startsWith('/') && !next.startsWith('//') ? next : '/';
-      }
-
-      form.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        error.textContent = '';
-        button.disabled = true;
-        try {
-          const res = await fetch('/api/login', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ password: input.value }),
-          });
-          if (res.ok) {
-            location.replace(safeNext());
-            return;
-          }
-          const data = await res.json().catch(() => ({}));
-          error.textContent = data.error || 'Sign in failed';
-        } catch {
-          error.textContent = 'Network error — is the service awake?';
-        } finally {
-          button.disabled = false;
-        }
-      });
-    </script>
+    <script src="/login.js" defer></script>
   </body>
 </html>

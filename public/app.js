@@ -257,9 +257,12 @@ function renderItems(items, context = {}) {
 
   if (!items.length) {
     els.empty.classList.remove('hidden');
-    els.empty.innerHTML = `${ICONS.inbox}<strong>Nothing here</strong><span>${
-      context.emptyMessage || 'This folder is empty.'
-    }</span>`;
+    els.empty.innerHTML = ICONS.inbox; // fixed markup, never user input
+    const strong = document.createElement('strong');
+    strong.textContent = 'Nothing here';
+    const span = document.createElement('span');
+    span.textContent = context.emptyMessage || 'This folder is empty.';
+    els.empty.append(strong, span);
     return;
   }
 
@@ -458,7 +461,12 @@ if (state.q) {
     toast(error.message);
     skeletonGrid(0);
     els.empty.classList.remove('hidden');
-    els.empty.innerHTML = `${ICONS.inbox}<strong>Could not load the library</strong><span>${error.message}</span>`;
+    els.empty.innerHTML = ICONS.inbox;
+    const strong = document.createElement('strong');
+    strong.textContent = 'Could not load the library';
+    const span = document.createElement('span');
+    span.textContent = error.message;
+    els.empty.append(strong, span);
   });
 }
 
