@@ -33,6 +33,7 @@ const els = {
   empty: document.getElementById('empty'),
   continueRow: document.getElementById('continueRow'),
   continueRail: document.getElementById('continueRail'),
+  clearContinue: document.getElementById('clearContinue'),
   acct: document.getElementById('acct'),
   logoutBtn: document.getElementById('logoutBtn'),
   toast: document.getElementById('toast'),
@@ -125,6 +126,20 @@ function readProgress() {
   } catch {
     return {};
   }
+}
+
+function writeProgress(all) {
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(all));
+  } catch {
+    /* storage full or private mode — ignore */
+  }
+}
+
+function parentDirOf(p) {
+  if (!p || p === '/') return '/';
+  const idx = p.lastIndexOf('/');
+  return idx <= 0 ? '/' : p.slice(0, idx);
 }
 
 function watchHref(item) {
@@ -259,11 +274,46 @@ function renderItems(items, context = {}) {
   els.grid.append(frag);
 }
 
-function renderContinue() {
-  const entries = Object.values(readProgress())
+async function renderContinue(current = null) {
+  const progress = readProgress();
+  let entries = Object.values(progress)
     .filter((entry) => entry && entry.fsid && (entry.kind === 'video' || entry.kind === 'audio'))
     .sort((a, b) => (b.updated || 0) - (a.updated || 0))
     .slice(0, 12);
+
+  // Resume entries live in localStorage, so a file deleted in TeraBox would linger
+  // here forever. Check each parent folder once and drop entries whose file is gone.
+  if (entries.length) {
+    const dirs = [...new Set(entries.map((entry) => parentDirOf(entry.path)))];
+    const listings = new Map();
+    await Promise.all(
+      dirs.map(async (dir) => {
+        if (current && current.dir === dir) {
+          listings.set(dir, new Set(current.items.map((item) => item.id)));
+          return;
+        }
+        try {
+          const data = await api(`/api/library?dir=${encodeURIComponent(dir)}`);
+          listings.set(dir, new Set(data.items.map((item) => item.id)));
+        } catch {
+          listings.set(dir, null); // unknown — keep the entry rather than guess
+        }
+      }),
+    );
+
+    let pruned = 0;
+    for (const entry of entries) {
+      const ids = listings.get(parentDirOf(entry.path));
+      if (ids && !ids.has(entry.fsid)) {
+        delete progress[entry.fsid];
+        pruned += 1;
+      }
+    }
+    if (pruned) {
+      writeProgress(progress);
+      entries = entries.filter((entry) => progress[entry.fsid]);
+    }
+  }
 
   els.continueRail.replaceChildren();
   if (!entries.length) {
@@ -323,7 +373,7 @@ async function loadLibrary({ refresh = false } = {}) {
   renderItems(data.items);
   setAccount(data.account);
   lastLibraryLoad = Date.now();
-  if (atRoot) renderContinue();
+  if (atRoot) await renderContinue(data).catch(() => {});
   else els.continueRow.classList.add('hidden');
 }
 
@@ -368,6 +418,14 @@ els.refreshBtn.addEventListener('click', async () => {
   } finally {
     els.refreshBtn.disabled = false;
   }
+});
+
+els.clearContinue.addEventListener('click', () => {
+  if (!confirm('Clear all playback history? Resume positions will be removed.')) return;
+  writeProgress({});
+  els.continueRail.replaceChildren();
+  els.continueRow.classList.add('hidden');
+  toast('Playback history cleared');
 });
 
 // TeraBox can change underneath us (files added or deleted in the app). Re-read

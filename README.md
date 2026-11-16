@@ -20,7 +20,9 @@ Browser ──► Night_stream (Render) ──► TeraBox API (list / search / d
 - Built-in player: video (native + optional HLS transcode at the best quality your account allows), audio, images, download for everything else
 - **Community uploads:** friends signed in with the shared password can drag files into the library
   (saved to `/Community` in TeraBox, optionally in a per-person folder)
-- Resume playback + "Continue watching" row (stored in the browser)
+- Resume playback + "Continue watching" row (stored in the browser). Entries whose file was
+  deleted in TeraBox are pruned automatically the next time the home screen loads; **Clear history**
+  removes them all.
 - Password-protected UI with signed HttpOnly session cookies and login rate limiting
 - Range-request streaming proxy with automatic download-link refresh
 - Signed thumbnail / HLS-segment URLs so the server is not an open proxy
@@ -155,6 +157,7 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 | `TeraBox CDN returned 403` | Link expired or IP-bound; reload the page. Persistent 403 usually means a stale `ndus`. |
 | “Transcoding is not available” | TeraBox refused every quality. Free accounts stream up to 480p; 720p/1080p need VIP. Direct playback may still work, or download the file. |
 | File deleted in TeraBox still listed | Listings are cached for 30 seconds. Click **Refresh**, or switch back to the tab, to reload the folder. |
+| Deleted file still shown under “Continue watching” | Playback history is stored in the browser. It is pruned when the home screen loads; use **Clear history** to remove it immediately. |
 | `TeraBox list failed (errno -9)` | TeraBox returned a transient “busy” error. The server retries automatically; reload if it persists. |
 | Video won't seek | CDN ignored the Range header; try transcoding. |
 | Login page spins on first visit | Free Render instance is waking up. |
