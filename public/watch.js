@@ -1,5 +1,20 @@
-const PROGRESS_KEY = 'teraflix.progress.v1';
+const PROGRESS_KEY = 'night_stream.progress.v1';
+const LEGACY_PROGRESS_KEY = 'teraflix.progress.v1';
 const HLS_CDN = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js';
+
+// Keep watch progress saved under the old app name.
+function migrateProgress() {
+  try {
+    if (localStorage.getItem(PROGRESS_KEY) === null) {
+      const legacy = localStorage.getItem(LEGACY_PROGRESS_KEY);
+      if (legacy !== null) localStorage.setItem(PROGRESS_KEY, legacy);
+    }
+    localStorage.removeItem(LEGACY_PROGRESS_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+migrateProgress();
 
 const params = new URLSearchParams(location.search);
 const fsid = (params.get('fsid') || '').trim();
@@ -152,7 +167,7 @@ function buildUrl(suffix = '') {
 }
 
 // ------------------------------------------------------------------ metadata
-document.title = `${name} · TeraFlix`;
+document.title = `${name} · Night_stream`;
 els.title.textContent = name;
 const parentDir = remotePath.replace(/\/[^/]+$/, '') || '/';
 els.backLink.href = `/?dir=${encodeURIComponent(parentDir)}`;
@@ -322,7 +337,7 @@ function mountVideo() {
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: name,
-        artist: 'TeraFlix',
+        artist: 'Night_stream',
         artwork: thumb ? [{ src: thumb, sizes: '512x288', type: 'image/jpeg' }] : [],
       });
     } catch {

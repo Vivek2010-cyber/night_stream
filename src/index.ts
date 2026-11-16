@@ -250,7 +250,7 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 const server = app.listen(cfg.port, cfg.host, () => {
-  console.log(`TeraFlix listening on http://${cfg.host}:${cfg.port} (${provider.name} provider)`);
+  console.log(`Night_stream listening on http://${cfg.host}:${cfg.port} (${provider.name} provider)`);
   if (cfg.mock) console.log('Mock mode: run `npm run fixtures` if videos fail to load.');
 });
 

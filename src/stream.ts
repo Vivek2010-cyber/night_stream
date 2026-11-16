@@ -134,7 +134,7 @@ export async function streamMedia(req: Request, res: Response, provider: Provide
     }
 
     res.status(upstream.status);
-    copyHeaders(upstream, res, download ? filename ?? `teraflix-${fsid}` : undefined);
+    copyHeaders(upstream, res, download ? filename ?? `night_stream-${fsid}` : undefined);
 
     if (isHead) {
       res.end();

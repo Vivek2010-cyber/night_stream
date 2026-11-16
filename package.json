@@ -1,5 +1,5 @@
 {
-  "name": "teraflix",
+  "name": "night_stream",
   "version": "1.0.0",
   "private": true,
   "description": "A Jellyfin-style media server for your TeraBox library, built for Render.",

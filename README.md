@@ -1,14 +1,14 @@
-# TeraFlix
+# Night_stream
 
 A small, self-hostable **Jellyfin-style media server** for a TeraBox library, designed to run on
 [Render](https://render.com).
 
-TeraBox has no official streaming API and its download links expire. TeraFlix keeps a short-lived
+TeraBox has no official streaming API and its download links expire. Night_stream keeps a short-lived
 link cache, proxies media through the server with HTTP Range support (so seeking works), and can fall
 back to TeraBox's on-the-fly HLS transcoder for formats browsers cannot play (MKV, AVI, …).
 
 ```
-Browser ──► TeraFlix (Render) ──► TeraBox API (list / search / dlink)
+Browser ──► Night_stream (Render) ──► TeraBox API (list / search / dlink)
                   │
                   └────────────► TeraBox CDN (range-proxied media, thumbnails, HLS)
 ```

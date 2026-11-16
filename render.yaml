@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: teraflix
+    name: night-stream
     runtime: docker
     plan: free
     healthCheckPath: /healthz

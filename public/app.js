@@ -1,4 +1,19 @@
-const PROGRESS_KEY = 'teraflix.progress.v1';
+const PROGRESS_KEY = 'night_stream.progress.v1';
+const LEGACY_PROGRESS_KEY = 'teraflix.progress.v1';
+
+// Keep watch progress saved under the old app name.
+function migrateProgress() {
+  try {
+    if (localStorage.getItem(PROGRESS_KEY) === null) {
+      const legacy = localStorage.getItem(LEGACY_PROGRESS_KEY);
+      if (legacy !== null) localStorage.setItem(PROGRESS_KEY, legacy);
+    }
+    localStorage.removeItem(LEGACY_PROGRESS_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+migrateProgress();
 
 const params = new URLSearchParams(location.search);
 const state = {
