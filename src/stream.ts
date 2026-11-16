@@ -22,7 +22,7 @@ function isTeraboxHost(hostname: string): boolean {
 function mediaHeaders(url: string, extra: Record<string, string> = {}): Record<string, string> {
   const headers: Record<string, string> = {
     'user-agent': cfg.streamUA,
-    referer: 'https://www.terabox.com/',
+    referer: `https://${cfg.teraboxHost}/`,
     accept: '*/*',
     ...extra,
   };

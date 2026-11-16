@@ -195,8 +195,9 @@ export class TeraBoxProvider implements Provider {
   constructor() {
     this.app = new TeraBoxApp(cfg.ndus || undefined);
     // Regional TeraBox domains (e.g. 1024terabox.com) must match the cookie's domain.
+    // Some mirrors serve the session from `dm.<domain>` rather than `www.<domain>`.
     this.app.TERABOX_DOMAIN = cfg.teraboxDomain;
-    this.app.params.whost = `https://www.${cfg.teraboxDomain}`;
+    this.app.params.whost = `https://${cfg.teraboxHost}`;
     this.app.params.uhost = `https://c-all.${cfg.teraboxDomain}`;
     // The default 10s is tight for cold connections from some regions.
     this.app.TERABOX_TIMEOUT = 30_000;

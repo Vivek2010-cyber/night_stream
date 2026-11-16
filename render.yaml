@@ -14,9 +14,9 @@ services:
         generateValue: true
       - key: TERABOX_ROOT
         value: /
-      # Your region redirects to 1024terabox.com, so the cookie and API domain
-      # must match. Change back to terabox.com if TeraBox changes this.
+      # Your region redirects to 1024terabox.com, and the session is served from
+      # dm.1024terabox.com. Change back to terabox.com if TeraBox changes this.
       - key: TERABOX_DOMAIN
-        value: 1024terabox.com
+        value: dm.1024terabox.com
       - key: NODE_ENV
         value: production

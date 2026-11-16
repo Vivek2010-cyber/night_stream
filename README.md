@@ -59,7 +59,8 @@ npm start                        # http://localhost:3000
 | --- | --- | --- | --- |
 | `APP_PASSWORD` | yes (unless `MOCK=1`) | — | UI password. Server refuses to start without it. |
 | `TERABOX_NDUS` | yes for real use | — | TeraBox `ndus` cookie value. |
-| `TERABOX_DOMAIN` | no | `terabox.com` | API domain. Set to `1024terabox.com` if `terabox.com` redirects you there; copy the cookie from the same domain. |
+| `TERABOX_DOMAIN` | no | `terabox.com` | API domain. Set to `1024terabox.com` if `terabox.com` redirects you there; copy the cookie from the same domain. A full host such as `dm.1024terabox.com` is also accepted when the session only works on that subdomain. |
+| `TERABOX_HOST` | no | `www.<domain>` | Override just the API host (e.g. `dm.1024terabox.com`) while keeping `TERABOX_DOMAIN` as the registrable domain. |
 | `SESSION_SECRET` | recommended | random per boot | Signs session cookies and media tokens. Random means sessions reset on every restart. |
 | `TERABOX_ROOT` | no | `/` | Folder exposed as the library root. |
 | `PORT` | no | `3000` | Render sets this automatically. |
@@ -130,7 +131,8 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 | Symptom | Likely cause |
 | --- | --- |
 | Empty library / `errno 400xxx` | `TERABOX_NDUS` expired. Copy a fresh cookie and redeploy. |
-| `terabox.com` redirects to `1024terabox.com` | Copy `ndus` from `1024terabox.com` and set `TERABOX_DOMAIN=1024terabox.com`. |
+| `terabox.com` redirects to `1024terabox.com` | Copy `ndus` from `1024terabox.com` and set `TERABOX_DOMAIN=1024terabox.com`. If `www.` reports `errno -6` but `dm.` works, use `TERABOX_DOMAIN=dm.1024terabox.com` (or set `TERABOX_HOST=dm.1024terabox.com`). |
+| Library is empty but login works | Check TeraBox's recycle bin/quota. An empty root with `used: 0` means the account has no files; upload or restore files first. |
 | `TeraBox CDN returned 403` | Link expired or IP-bound; reload the page. Persistent 403 usually means a stale `ndus`. |
 | “Transcoding is not available” | TeraBox refused the transcode (non-video, still processing, or account limitation). Direct playback may still work. |
 | Video won't seek | CDN ignored the Range header; try transcoding. |
