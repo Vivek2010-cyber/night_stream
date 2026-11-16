@@ -137,7 +137,9 @@ function normalizeDir(dir: string): string {
 function teraError(action: string, res: any): Error {
   const errno = res?.errno;
   const message = res?.errmsg || res?.message || 'unknown error';
-  const hint = errno === -6 ? ' — TERABOX_NDUS is missing or expired' : '';
+  let hint = '';
+  if (errno === -6) hint = ' — TERABOX_NDUS is missing or expired';
+  else if (errno === 130) hint = ' — transcoding is unavailable for this account or file (direct playback may still work)';
   return new Error(`TeraBox ${action} failed (errno ${errno ?? '?'}): ${message}${hint}`);
 }
 
