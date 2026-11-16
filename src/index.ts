@@ -201,6 +201,9 @@ function toDto(item: MediaItem) {
 
 app.get('/api/library', async (req, res) => {
   const dir = resolveDir(req.query.dir);
+  // The UI sends refresh=1 after uploads or when the tab regains focus, so a
+  // file deleted in the TeraBox app disappears without waiting for the cache.
+  if (req.query.refresh === '1') provider.invalidate?.(dir);
   const [items, account] = await Promise.all([
     provider.list(dir),
     provider.account().catch(() => null),

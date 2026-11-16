@@ -35,6 +35,8 @@ export interface Provider {
   dlink(fsid: string): Promise<string>;
   /** Drop a cached download URL after the CDN rejects it. */
   forgetDlink(fsid: string): void;
+  /** Drop cached folder listings after an out-of-band change (optional). */
+  invalidate?(dir?: string): void;
   /** Fetch an HLS playlist for on-the-fly transcoding. */
   hls(path: string, quality: string): Promise<string>;
   account(): Promise<AccountInfo | null>;

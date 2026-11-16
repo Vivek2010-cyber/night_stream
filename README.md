@@ -126,10 +126,13 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 ## How it works
 
 - `src/terabox.ts` wraps [`terabox-api`](https://www.npmjs.com/package/terabox-api): list, search,
-  `download()` to obtain a direct link, and `getStream()` for HLS.
+  `download()` to obtain a direct link, and a direct call to TeraBox's `/api/streaming` for HLS.
 - Uploads hash the temp file (MD5 + CRC-32, 4 MB chunks), call TeraBox `precreate`, upload missing
   chunks (`superfile2`), then `create` the file entry. Missing `/Community` folders are created first;
   name collisions get a ` (1)` suffix instead of overwriting.
+- Folder listings are cached for 30 seconds and coalesced with single-flight. The **Refresh**
+  button (or returning to the tab) re-reads the folder from TeraBox, so files you add or delete in
+  the TeraBox app show up without waiting for the cache.
 - Direct links are cached for ~8 minutes and deduplicated with single-flight. A CDN `403/404/410`
   invalidates the cache and retries once with a fresh link.
 - `src/stream.ts` forwards `Range` headers and `206 Partial Content` responses, so `<video>` seeking
@@ -151,6 +154,8 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 | Library is empty but login works | Check TeraBox's recycle bin/quota. An empty root with `used: 0` means the account has no files; upload or restore files first. |
 | `TeraBox CDN returned 403` | Link expired or IP-bound; reload the page. Persistent 403 usually means a stale `ndus`. |
 | “Transcoding is not available” | TeraBox refused every quality. Free accounts stream up to 480p; 720p/1080p need VIP. Direct playback may still work, or download the file. |
+| File deleted in TeraBox still listed | Listings are cached for 30 seconds. Click **Refresh**, or switch back to the tab, to reload the folder. |
+| `TeraBox list failed (errno -9)` | TeraBox returned a transient “busy” error. The server retries automatically; reload if it persists. |
 | Video won't seek | CDN ignored the Range header; try transcoding. |
 | Login page spins on first visit | Free Render instance is waking up. |
 | `APP_PASSWORD is not set` on boot | Add the env var; the server refuses to run unprotected. |

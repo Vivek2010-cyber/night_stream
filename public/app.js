@@ -20,6 +20,7 @@ const state = {
   dir: params.get('dir') || '',
   q: (params.get('q') || '').trim(),
 };
+let lastLibraryLoad = 0;
 
 const els = {
   searchForm: document.getElementById('searchForm'),
@@ -27,6 +28,7 @@ const els = {
   crumbs: document.getElementById('crumbs'),
   title: document.getElementById('title'),
   count: document.getElementById('count'),
+  refreshBtn: document.getElementById('refreshBtn'),
   grid: document.getElementById('grid'),
   empty: document.getElementById('empty'),
   continueRow: document.getElementById('continueRow'),
@@ -308,16 +310,19 @@ function setAccount(account) {
   }
 }
 
-async function loadLibrary() {
+async function loadLibrary({ refresh = false } = {}) {
   skeletonGrid();
   els.title.textContent = 'Library';
-  const data = await api(`/api/library?dir=${encodeURIComponent(state.dir)}`);
+  const data = await api(
+    `/api/library?dir=${encodeURIComponent(state.dir)}${refresh ? '&refresh=1' : ''}`,
+  );
   state.dir = data.dir;
   const atRoot = data.crumbs.length <= 1;
   renderCrumbs(data.crumbs);
   els.title.textContent = atRoot ? 'Library' : data.crumbs[data.crumbs.length - 1].name;
   renderItems(data.items);
   setAccount(data.account);
+  lastLibraryLoad = Date.now();
   if (atRoot) renderContinue();
   else els.continueRow.classList.add('hidden');
 }
@@ -351,6 +356,26 @@ els.logoutBtn.addEventListener('click', async () => {
     /* ignore */
   }
   location.href = '/login';
+});
+
+els.refreshBtn.addEventListener('click', async () => {
+  els.refreshBtn.disabled = true;
+  try {
+    await loadLibrary({ refresh: true });
+    toast('Library refreshed');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    els.refreshBtn.disabled = false;
+  }
+});
+
+// TeraBox can change underneath us (files added or deleted in the app). Re-read
+// the folder when the tab comes back into focus instead of trusting the cache.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || state.q) return;
+  if (Date.now() - lastLibraryLoad < 5000) return;
+  loadLibrary({ refresh: true }).catch(() => {});
 });
 
 document.addEventListener('keydown', (event) => {
@@ -583,7 +608,7 @@ async function startUpload() {
     toast(`Uploaded ${done} file${done === 1 ? '' : 's'} to ${lastDir}`);
     els.uploadView.href = `/?dir=${encodeURIComponent(lastDir)}`;
     els.uploadView.classList.remove('hidden');
-    if (!state.q) await loadLibrary().catch(() => {});
+    if (!state.q) await loadLibrary({ refresh: true }).catch(() => {});
   }
 
   setUploadStatus(

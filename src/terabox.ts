@@ -273,11 +273,34 @@ async function withRetry<T>(action: string, fn: () => Promise<T>, attempts = 3):
   throw lastError;
 }
 
+/** TeraBox's edge occasionally returns errno -9 (busy) for otherwise valid calls. */
+const RETRYABLE_ERRNO = new Set([-9]);
+
+async function withApiRetry<T extends { errno?: number } | undefined>(
+  action: string,
+  fn: () => Promise<T>,
+  attempts = 3,
+): Promise<T> {
+  let last: T;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const res = await withRetry(action, fn);
+    last = res;
+    const errno = res?.errno;
+    if (errno === undefined || errno === 0 || !RETRYABLE_ERRNO.has(errno)) return res;
+    if (attempt < attempts - 1) {
+      console.warn(`[terabox] ${action} returned errno ${errno}, retrying…`);
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+    }
+  }
+  return last!;
+}
+
 export class TeraBoxProvider implements Provider {
   readonly name = 'terabox';
 
   private readonly app: TeraBoxApp;
   private readonly listCache = new TtlCache<string, MediaItem[]>(30_000, 200);
+  private readonly listInflight = new SingleFlight<string, MediaItem[]>();
   private readonly dlinkCache = new TtlCache<string, string>(8 * 60_000, 800);
   private readonly dlinkInflight = new SingleFlight<string, string>();
   private readonly accountCache = new TtlCache<string, AccountInfo | null>(5 * 60_000, 2);
@@ -299,26 +322,34 @@ export class TeraBoxProvider implements Provider {
     const cached = this.listCache.get(target);
     if (cached) return cached;
 
-    const res = await withRetry('list', () => this.app.getRemoteDir(target));
-    if (res?.errno !== 0) throw teraError('list', res);
+    return this.listInflight.run(target, async () => {
+      const res = await withApiRetry('list', () => this.app.getRemoteDir(target));
+      if (res?.errno !== 0) throw teraError('list', res);
 
-    const items = asArray(res.list ?? res.data?.list)
-      .map((entry) => normalizeEntry(entry, target, true))
-      .filter((item): item is MediaItem => item !== null)
-      .sort((a, b) => {
-        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
-      });
+      const items = asArray(res.list ?? res.data?.list)
+        .map((entry) => normalizeEntry(entry, target, true))
+        .filter((item): item is MediaItem => item !== null)
+        .sort((a, b) => {
+          if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+          return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+        });
 
-    this.listCache.set(target, items);
-    return items;
+      this.listCache.set(target, items);
+      return items;
+    });
+  }
+
+  /** Drop cached listings after the library changes outside the app (delete, move, upload). */
+  invalidate(dir?: string): void {
+    if (dir === undefined) this.listCache.clear();
+    else this.listCache.delete(normalizeDir(dir));
   }
 
   async search(term: string): Promise<MediaItem[]> {
     const query = term.trim();
     if (!query) return [];
 
-    const res = await withRetry('search', () => this.app.search(query));
+    const res = await withApiRetry('search', () => this.app.search(query));
     if (res?.errno !== 0) throw teraError('search', res);
 
     const results = asArray(res.list ?? res.data?.list)
@@ -342,7 +373,7 @@ export class TeraBoxProvider implements Provider {
 
       // TeraBox occasionally answers errno 0 with no dlink (throttling / not ready yet).
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        const res = await withRetry('download', () => this.app.download([Number(fsid)]));
+        const res = await withApiRetry('download', () => this.app.download([Number(fsid)]));
         if (res?.errno !== 0) throw teraError('download', res);
 
         const link = findDirectLink(res);
