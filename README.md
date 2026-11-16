@@ -17,7 +17,7 @@ Browser ──► Night_stream (Render) ──► TeraBox API (list / search / d
 
 - Folder browsing, breadcrumbs, file search (recursive, server-side)
 - Poster grid with TeraBox thumbnails, sizes and media-type badges
-- Built-in player: video (native + optional HLS transcode), audio, images, download for everything else
+- Built-in player: video (native + optional HLS transcode at the best quality your account allows), audio, images, download for everything else
 - **Community uploads:** friends signed in with the shared password can drag files into the library
   (saved to `/Community` in TeraBox, optionally in a per-person folder)
 - Resume playback + "Continue watching" row (stored in the browser)
@@ -135,7 +135,9 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 - `src/stream.ts` forwards `Range` headers and `206 Partial Content` responses, so `<video>` seeking
   works without downloading the whole file.
 - HLS playlists are rewritten so segments go through `/api/hls/seg` with an HMAC-signed URL. That
-  keeps the TeraBox session out of the browser and avoids an open proxy.
+  keeps the TeraBox session out of the browser and avoids an open proxy. TeraBox returns the playlist
+  as plain M3U8 text (the upstream library assumes JSON), and free accounts only serve up to 480p, so
+  the server tries the requested quality and falls back to 480p automatically.
 - The session cookie is `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, valid 30 days, and tied to the
   current `APP_PASSWORD` (changing the password logs everyone out).
 - `MOCK=1` swaps in a three-file local library so you can test the UI and Range streaming offline.
@@ -148,7 +150,7 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 | `terabox.com` redirects to `1024terabox.com` | Copy `ndus` from `1024terabox.com` and set `TERABOX_DOMAIN=1024terabox.com`. If `www.` reports `errno -6` but `dm.` works, use `TERABOX_DOMAIN=dm.1024terabox.com` (or set `TERABOX_HOST=dm.1024terabox.com`). |
 | Library is empty but login works | Check TeraBox's recycle bin/quota. An empty root with `used: 0` means the account has no files; upload or restore files first. |
 | `TeraBox CDN returned 403` | Link expired or IP-bound; reload the page. Persistent 403 usually means a stale `ndus`. |
-| “Transcoding is not available” | TeraBox refused the transcode (non-video, still processing, or account limitation). Direct playback may still work. |
+| “Transcoding is not available” | TeraBox refused every quality. Free accounts stream up to 480p; 720p/1080p need VIP. Direct playback may still work, or download the file. |
 | Video won't seek | CDN ignored the Range header; try transcoding. |
 | Login page spins on first visit | Free Render instance is waking up. |
 | `APP_PASSWORD is not set` on boot | Add the env var; the server refuses to run unprotected. |

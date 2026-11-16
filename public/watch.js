@@ -272,7 +272,7 @@ async function transcode() {
         }
         showHint(
           data.details === 'manifestLoadError'
-            ? 'TeraBox could not transcode this file. It may not be a video, the session may have expired, or the file is still being prepared.'
+            ? 'TeraBox could not start transcoding this file. It may not be a video, the session may have expired, or the file is still being prepared. Free accounts only stream up to 480p.'
             : `Transcode playback failed: ${data.details}`,
         );
       });

@@ -338,12 +338,26 @@ export class TeraBoxProvider implements Provider {
     if (cached) return cached;
 
     return this.dlinkInflight.run(fsid, async () => {
-      const res = await withRetry('download', () => this.app.download([Number(fsid)]));
-      if (res?.errno !== 0) throw teraError('download', res);
-      const link = findDirectLink(res);
-      if (!link) throw new Error('TeraBox did not return a download link for this file');
-      this.dlinkCache.set(fsid, link);
-      return link;
+      let lastError: unknown;
+
+      // TeraBox occasionally answers errno 0 with no dlink (throttling / not ready yet).
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const res = await withRetry('download', () => this.app.download([Number(fsid)]));
+        if (res?.errno !== 0) throw teraError('download', res);
+
+        const link = findDirectLink(res);
+        if (link) {
+          this.dlinkCache.set(fsid, link);
+          return link;
+        }
+
+        lastError = new Error(
+          'TeraBox did not return a download link for this file. It may still be processing, or the session may have expired.',
+        );
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      }
+
+      throw lastError;
     });
   }
 
@@ -351,17 +365,66 @@ export class TeraBoxProvider implements Provider {
     this.dlinkCache.delete(fsid);
   }
 
+  /**
+   * Raw /api/streaming call. The upstream library assumes JSON, but TeraBox returns
+   * a plain M3U8 playlist for qualities the account can actually stream.
+   */
+  private async requestStream(remotePath: string, type: string): Promise<any> {
+    const res = await fetch(`${this.app.params.whost}/api/streaming`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': String(this.app.params.ua ?? cfg.streamUA),
+        Cookie: String(this.app.params.cookie ?? ''),
+      },
+      body: new URLSearchParams({ path: remotePath, type, vip: '2' }),
+      signal: AbortSignal.timeout(this.app.TERABOX_TIMEOUT || 30_000),
+    });
+
+    const text = await res.text();
+    if (!res.ok) throw new Error(`TeraBox streaming request failed (HTTP ${res.status})`);
+    if (text.trimStart().startsWith('#EXTM3U')) return text;
+
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error('TeraBox returned an unexpected streaming response');
+    }
+  }
+
   async hls(path: string, quality: string): Promise<string> {
     const allowed = new Set(['240', '360', '480', '720', '1080']);
-    const q = allowed.has(quality) ? quality : cfg.hlsQuality;
-    const res = await withRetry('transcode', () => this.app.getStream(path, `M3U8_AUTO_${q}`));
-    if (res?.errno !== undefined && res.errno !== 0) throw teraError('transcode', res);
-    const playlist = extractM3u8(res);
-    if (!playlist) {
-      const reason = res?.errmsg ?? res?.message ?? 'no playlist returned';
-      throw new Error(`TeraBox transcode unavailable: ${reason}`);
+    const requested = allowed.has(quality) ? quality : cfg.hlsQuality;
+    // Free accounts can stream 480p; 720p/1080p answer errno 130. Try the
+    // requested quality first, then fall back to what the account can serve.
+    const candidates = [...new Set([requested, '480', '360', '240'])];
+
+    let lastError: unknown;
+    for (const candidate of candidates) {
+      try {
+        const res = await withRetry(
+          'transcode',
+          () => this.requestStream(path, `M3U8_AUTO_${candidate}`),
+          2,
+        );
+        if (res?.errno !== undefined && res.errno !== 0) {
+          lastError = teraError('transcode', res);
+          continue;
+        }
+
+        const playlist = extractM3u8(res);
+        if (playlist) return playlist;
+
+        lastError = new Error(`TeraBox transcode unavailable: no playlist returned for ${candidate}p`);
+      } catch (error) {
+        lastError = error;
+      }
     }
-    return playlist;
+
+    const reason = lastError instanceof Error ? lastError.message : 'no playable quality available';
+    throw new Error(
+      `TeraBox could not transcode this file (${reason}). Direct playback may still work, or download the file.`,
+    );
   }
 
   /** Create every missing folder along a path (createDir silently renames duplicates). */
