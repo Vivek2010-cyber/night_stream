@@ -1,0 +1,145 @@
+# TeraFlix
+
+A small, self-hostable **Jellyfin-style media server** for a TeraBox library, designed to run on
+[Render](https://render.com).
+
+TeraBox has no official streaming API and its download links expire. TeraFlix keeps a short-lived
+link cache, proxies media through the server with HTTP Range support (so seeking works), and can fall
+back to TeraBox's on-the-fly HLS transcoder for formats browsers cannot play (MKV, AVI, …).
+
+```
+Browser ──► TeraFlix (Render) ──► TeraBox API (list / search / dlink)
+                  │
+                  └────────────► TeraBox CDN (range-proxied media, thumbnails, HLS)
+```
+
+## Features
+
+- Folder browsing, breadcrumbs, file search (recursive, server-side)
+- Poster grid with TeraBox thumbnails, sizes and media-type badges
+- Built-in player: video (native + optional HLS transcode), audio, images, download for everything else
+- Resume playback + "Continue watching" row (stored in the browser)
+- Password-protected UI with signed HttpOnly session cookies and login rate limiting
+- Range-request streaming proxy with automatic download-link refresh
+- Signed thumbnail / HLS-segment URLs so the server is not an open proxy
+- `MOCK=1` demo mode so you can develop without a TeraBox account
+- Docker image + `render.yaml` blueprint
+
+## Quick start (no TeraBox account)
+
+```bash
+npm install
+npm run fixtures          # needs ffmpeg; creates tiny demo clips
+npm run mock              # MOCK=1 APP_PASSWORD=dev, http://localhost:3000
+```
+
+Sign in with `dev`.
+
+## Quick start (real library)
+
+1. Get your `ndus` cookie:
+   - Sign in at <https://www.terabox.com> in a desktop browser.
+   - DevTools → **Application → Cookies → https://www.terabox.com** → copy the `ndus` value.
+   - Treat it like a password: it grants full access to your TeraBox account.
+2. Run locally (a `.env` file is loaded automatically, or export the vars):
+
+```bash
+cp .env.example .env             # then fill in APP_PASSWORD and TERABOX_NDUS
+npm install && npm run build
+npm start                        # http://localhost:3000
+```
+
+3. Open the app, log in, browse, play.
+
+## Environment variables
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `APP_PASSWORD` | yes (unless `MOCK=1`) | — | UI password. Server refuses to start without it. |
+| `TERABOX_NDUS` | yes for real use | — | TeraBox `ndus` cookie value. |
+| `SESSION_SECRET` | recommended | random per boot | Signs session cookies and media tokens. Random means sessions reset on every restart. |
+| `TERABOX_ROOT` | no | `/` | Folder exposed as the library root. |
+| `PORT` | no | `3000` | Render sets this automatically. |
+| `TERABOX_STREAM_UA` | no | Chrome UA | User-Agent used for CDN requests. |
+| `HLS_QUALITY` | no | `720` | Default transcode quality (`240`–`1080`). |
+| `INSECURE_COOKIES` | no | off | Set to `1` only for plain-HTTP LAN use. |
+| `MOCK` | no | off | `1` = local demo library. |
+
+## Deploy to Render
+
+### Blueprint (fastest)
+
+1. Push this folder to a Git repo.
+2. Render dashboard → **New → Blueprint** → pick the repo. `render.yaml` creates a Docker web service.
+3. When prompted, set `APP_PASSWORD` and `TERABOX_NDUS`. `SESSION_SECRET` is generated for you.
+4. Deploy, wait for the health check on `/healthz`, then open the URL and log in.
+
+### Manual
+
+- **New → Web Service**, runtime **Docker** (or Node with build `npm ci && npm run build`, start `npm start`).
+- Health check path: `/healthz`.
+- Add the environment variables above.
+
+### Sizing notes (read this)
+
+- **Free plan:** the service sleeps after ~15 idle minutes, so the first request after a nap takes
+  ~30–60 s (the login page will spin). 512 MB RAM is enough for proxying; transcoding happens on
+  TeraBox's side, not yours. A sleeping service also kills an in-progress stream once it idles out.
+- **Always-on:** use at least the Starter plan if you want reliable playback and no cold starts.
+- **No disk needed.** The library is never copied to Render; only an in-memory link/listing cache is
+  used. That makes redeploys free of data loss.
+- **Bandwidth:** all video bytes pass through your Render service, because TeraBox download links are
+  short-lived and often cookie-bound. Watch your plan's egress quota.
+- **Region:** pick a region close to your viewers; TeraBox CDN latency varies a lot by region.
+- **Custom domain:** add it under Settings → Custom Domain (Render provides TLS).
+
+## API
+
+All routes except `/healthz`, `/login`, `/api/login` and static assets require a session.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/library?dir=/Movies` | Folder listing + breadcrumbs |
+| `GET` | `/api/search?q=term` | Recursive name search |
+| `GET` | `/api/status` | Provider, root, quota/login info |
+| `GET` | `/api/stream/:fsid` | Range-aware media proxy (`?dl=1&name=…` to download) |
+| `GET` | `/api/thumb?t=…` | Signed thumbnail proxy |
+| `GET` | `/api/hls?p=/path/file.mkv&q=720` | Rewritten HLS playlist for transcoding |
+| `GET` | `/api/hls/seg?t=…` | Signed HLS segment/key proxy |
+| `POST` | `/api/login` / `/api/logout` | Session management |
+
+## How it works
+
+- `src/terabox.ts` wraps [`terabox-api`](https://www.npmjs.com/package/terabox-api): list, search,
+  `download()` to obtain a direct link, and `getStream()` for HLS.
+- Direct links are cached for ~8 minutes and deduplicated with single-flight. A CDN `403/404/410`
+  invalidates the cache and retries once with a fresh link.
+- `src/stream.ts` forwards `Range` headers and `206 Partial Content` responses, so `<video>` seeking
+  works without downloading the whole file.
+- HLS playlists are rewritten so segments go through `/api/hls/seg` with an HMAC-signed URL. That
+  keeps the TeraBox session out of the browser and avoids an open proxy.
+- The session cookie is `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, valid 30 days, and tied to the
+  current `APP_PASSWORD` (changing the password logs everyone out).
+- `MOCK=1` swaps in a three-file local library so you can test the UI and Range streaming offline.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| Empty library / `errno 400xxx` | `TERABOX_NDUS` expired. Copy a fresh cookie and redeploy. |
+| `TeraBox CDN returned 403` | Link expired or IP-bound; reload the page. Persistent 403 usually means a stale `ndus`. |
+| “Transcoding is not available” | TeraBox refused the transcode (non-video, still processing, or account limitation). Direct playback may still work. |
+| Video won't seek | CDN ignored the Range header; try transcoding. |
+| Login page spins on first visit | Free Render instance is waking up. |
+| `APP_PASSWORD is not set` on boot | Add the env var; the server refuses to run unprotected. |
+
+## Security & disclaimer
+
+This is a personal media front-end. Do not make it public without a strong `APP_PASSWORD`; anyone who
+gets in can browse and download your TeraBox files. Running a third-party client against TeraBox may
+violate their Terms of Service, and their API is unofficial and can change or break at any time. Use
+only with content you have the right to access.
+
+## License
+
+MIT (your code). `terabox-api` is MIT; TeraBox and its trademarks belong to their owners.

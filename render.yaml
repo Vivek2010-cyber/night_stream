@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: teraflix
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: APP_PASSWORD
+        sync: false
+      - key: TERABOX_NDUS
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: TERABOX_ROOT
+        value: /
+      - key: NODE_ENV
+        value: production

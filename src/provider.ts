@@ -1,0 +1,37 @@
+export type Kind = 'folder' | 'video' | 'audio' | 'image' | 'doc' | 'other';
+
+export interface MediaItem {
+  /** TeraBox fs_id (string for cache keys / URLs). */
+  id: string;
+  name: string;
+  /** Full remote path, e.g. /Movies/Heat (1995).mkv */
+  path: string;
+  isDir: boolean;
+  size: number;
+  mtime: number;
+  kind: Kind;
+  /** Remote thumbnail URL (not signed). */
+  thumb?: string;
+}
+
+export interface AccountInfo {
+  loggedIn: boolean;
+  used?: number;
+  total?: number;
+  vip?: boolean;
+}
+
+export interface Provider {
+  readonly name: string;
+  list(dir: string): Promise<MediaItem[]>;
+  search(term: string): Promise<MediaItem[]>;
+  /** Resolve a short-lived direct download URL for an fs_id. */
+  dlink(fsid: string): Promise<string>;
+  /** Drop a cached download URL after the CDN rejects it. */
+  forgetDlink(fsid: string): void;
+  /** Fetch an HLS playlist for on-the-fly transcoding. */
+  hls(path: string, quality: string): Promise<string>;
+  account(): Promise<AccountInfo | null>;
+  /** Mock mode only: a local file that can be served with Range support. */
+  localFile?(fsid: string): string | null;
+}

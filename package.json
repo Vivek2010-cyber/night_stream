@@ -1,0 +1,30 @@
+{
+  "name": "teraflix",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A Jellyfin-style media server for your TeraBox library, built for Render.",
+  "type": "module",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "fixtures": "bash scripts/make-fixtures.sh",
+    "mock": "MOCK=1 APP_PASSWORD=dev npm run dev"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.1.0",
+    "terabox-api": "^2.9.5"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

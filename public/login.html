@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#08090e" />
+    <title>Sign in · TeraFlix</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body class="auth">
+    <main class="auth-card">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        Tera<span class="accent">Flix</span>
+      </div>
+      <p>Your TeraBox library, streaming through Render.</p>
+
+      <form id="loginForm" autocomplete="on">
+        <label for="password">Access password</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          placeholder="••••••••"
+          autocomplete="current-password"
+          required
+          autofocus
+        />
+        <button class="primary" id="submitBtn" type="submit">Sign in</button>
+        <div class="auth-error" id="error" role="alert"></div>
+      </form>
+
+      <p class="auth-note">
+        Set <code>APP_PASSWORD</code> in your Render environment variables and restart the service if you have not
+        configured one.
+      </p>
+    </main>
+
+    <script>
+      const form = document.getElementById('loginForm');
+      const input = document.getElementById('password');
+      const button = document.getElementById('submitBtn');
+      const error = document.getElementById('error');
+
+      function safeNext() {
+        const next = new URLSearchParams(location.search).get('next') || '/';
+        return next.startsWith('/') && !next.startsWith('//') ? next : '/';
+      }
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        error.textContent = '';
+        button.disabled = true;
+        try {
+          const res = await fetch('/api/login', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ password: input.value }),
+          });
+          if (res.ok) {
+            location.replace(safeNext());
+            return;
+          }
+          const data = await res.json().catch(() => ({}));
+          error.textContent = data.error || 'Sign in failed';
+        } catch {
+          error.textContent = 'Network error — is the service awake?';
+        } finally {
+          button.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

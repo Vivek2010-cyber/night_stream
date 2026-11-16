@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#08090e" />
+    <title>TeraFlix</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="brand-dot"></span>
+        Tera<span class="accent">Flix</span>
+      </a>
+
+      <form class="search" id="searchForm" role="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <path d="m20 20-3.2-3.2"></path>
+        </svg>
+        <input id="searchInput" type="search" placeholder="Search your library…" autocomplete="off" aria-label="Search your library" />
+        <button type="submit">Search</button>
+      </form>
+
+      <div class="top-actions">
+        <span class="acct" id="acct"></span>
+        <button class="ghost" id="logoutBtn" type="button">Log out</button>
+      </div>
+    </header>
+
+    <main>
+      <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+
+      <section class="row hidden" id="continueRow">
+        <div class="section-head">
+          <h2>Continue watching</h2>
+        </div>
+        <div class="rail" id="continueRail"></div>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h1 id="title">Library</h1>
+          <span class="count" id="count"></span>
+        </div>
+        <div class="grid" id="grid"></div>
+        <div class="empty hidden" id="empty"></div>
+      </section>
+    </main>
+
+    <div class="toast hidden" id="toast" role="status"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

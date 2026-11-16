@@ -1,0 +1,247 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { Request, Response } from 'express';
+import { cfg } from './config.js';
+import type { Provider } from './provider.js';
+import { signSegment } from './auth.js';
+import { fixtureRoot } from './mock.js';
+
+const PASS_THROUGH_HEADERS = [
+  'content-type',
+  'content-length',
+  'content-range',
+  'last-modified',
+  'etag',
+];
+
+function isTeraboxHost(hostname: string): boolean {
+  return /(^|\.)(terabox|dubox|1024tera|teraboxapp)\.(com|app)$/i.test(hostname);
+}
+
+function mediaHeaders(url: string, extra: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = {
+    'user-agent': cfg.streamUA,
+    referer: 'https://www.terabox.com/',
+    accept: '*/*',
+    ...extra,
+  };
+  try {
+    if (cfg.ndus && isTeraboxHost(new URL(url).hostname)) {
+      headers.cookie = `lang=en; ndus=${cfg.ndus}`;
+    }
+  } catch {
+    /* relative URL, no cookie */
+  }
+  return headers;
+}
+
+function copyHeaders(upstream: globalThis.Response, res: Response, filename?: string): void {
+  for (const header of PASS_THROUGH_HEADERS) {
+    const value = upstream.headers.get(header);
+    if (value) res.setHeader(header, value);
+  }
+  if (!upstream.headers.get('accept-ranges')) res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+
+  const upstreamDisposition = upstream.headers.get('content-disposition');
+  if (upstreamDisposition) {
+    res.setHeader('Content-Disposition', upstreamDisposition);
+  } else if (filename) {
+    const safe = filename.replace(/[\r\n"]/g, '').slice(0, 180);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`);
+  }
+}
+
+function pipeBody(body: ReadableStream<Uint8Array> | null, res: Response): void {
+  if (!body) {
+    res.end();
+    return;
+  }
+  const node = Readable.fromWeb(body as any);
+  node.on('error', () => res.destroy());
+  res.on('close', () => node.destroy());
+  node.pipe(res);
+}
+
+/**
+ * Proxies a TeraBox media file, preserving Range requests so the browser can
+ * seek. Direct links expire, so a 403/410 triggers one re-resolve retry.
+ */
+export async function streamMedia(req: Request, res: Response, provider: Provider, fsid: string): Promise<void> {
+  const download = req.query.dl === '1';
+  const filename = typeof req.query.name === 'string' ? req.query.name : undefined;
+
+  if (provider.localFile) {
+    const file = provider.localFile(fsid);
+    if (!file) {
+      res.status(404).json({ error: 'File not found' });
+      return;
+    }
+    if (download) {
+      const safe = (filename ?? path.basename(file)).replace(/[\r\n"]/g, '').slice(0, 180);
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`);
+    }
+    res.sendFile(file, { acceptRanges: true, cacheControl: false }, (error) => {
+      if (error && !res.headersSent) res.status(404).end();
+    });
+    return;
+  }
+
+  const range = req.headers.range;
+  const isHead = req.method === 'HEAD';
+
+  let currentAbort: AbortController | null = null;
+  const onClose = () => currentAbort?.abort();
+  res.on('close', onClose);
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const url = await provider.dlink(fsid);
+
+    currentAbort = new AbortController();
+    const headers = mediaHeaders(url, range ? { range } : {});
+
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(url, {
+        method: isHead ? 'HEAD' : 'GET',
+        headers,
+        redirect: 'follow',
+        signal: currentAbort.signal,
+      });
+    } catch (error) {
+      if (res.destroyed) return;
+      if (attempt === 0) {
+        provider.forgetDlink(fsid);
+        continue;
+      }
+      throw error;
+    }
+
+    if ([403, 404, 410].includes(upstream.status) && attempt === 0) {
+      provider.forgetDlink(fsid);
+      await upstream.body?.cancel().catch(() => {});
+      continue;
+    }
+
+    if (!upstream.ok && upstream.status !== 206) {
+      const detail = await upstream.text().catch(() => '');
+      res.status(502).json({
+        error: `TeraBox CDN returned ${upstream.status}`,
+        detail: detail.slice(0, 300) || undefined,
+      });
+      return;
+    }
+
+    res.status(upstream.status);
+    copyHeaders(upstream, res, download ? filename ?? `teraflix-${fsid}` : undefined);
+
+    if (isHead) {
+      res.end();
+      return;
+    }
+
+    res.flushHeaders();
+    pipeBody(upstream.body, res);
+    return;
+  }
+
+  res.status(502).json({ error: 'Could not obtain a fresh TeraBox download link' });
+}
+
+/** Streams a thumbnail from TeraBox (or a local fixture in mock mode). */
+export async function streamThumb(res: Response, url: string): Promise<void> {
+  if (url.startsWith('/mock-file/')) {
+    const file = path.join(fixtureRoot, path.basename(url));
+    if (!fs.existsSync(file)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.sendFile(file);
+    return;
+  }
+
+  if (!/^https?:\/\//i.test(url)) {
+    res.status(400).json({ error: 'Invalid thumbnail URL' });
+    return;
+  }
+
+  const abort = new AbortController();
+  res.on('close', () => abort.abort());
+
+  const upstream = await fetch(url, {
+    headers: mediaHeaders(url),
+    redirect: 'follow',
+    signal: abort.signal,
+  });
+
+  if (!upstream.ok) {
+    res.status(upstream.status === 404 ? 404 : 502).end();
+    return;
+  }
+
+  res.status(200);
+  res.setHeader('Content-Type', upstream.headers.get('content-type') ?? 'image/jpeg');
+  const length = upstream.headers.get('content-length');
+  if (length) res.setHeader('Content-Length', length);
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  pipeBody(upstream.body, res);
+}
+
+/** Streams an HLS segment or key, validating our signature to avoid an open proxy. */
+export async function streamHlsAsset(req: Request, res: Response, url: string): Promise<void> {
+  const abort = new AbortController();
+  res.on('close', () => abort.abort());
+
+  const upstream = await fetch(url, {
+    method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+    headers: mediaHeaders(url, req.headers.range ? { range: req.headers.range } : {}),
+    redirect: 'follow',
+    signal: abort.signal,
+  });
+
+  if (!upstream.ok && upstream.status !== 206) {
+    res.status(502).json({ error: `Media segment returned ${upstream.status}` });
+    return;
+  }
+
+  res.status(upstream.status);
+  for (const header of ['content-type', 'content-length', 'content-range']) {
+    const value = upstream.headers.get(header);
+    if (value) res.setHeader(header, value);
+  }
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  pipeBody(upstream.body, res);
+}
+
+/** Rewrites a remote HLS playlist so every segment/key flows through /api/hls/seg. */
+export function rewritePlaylist(playlist: string, baseUrl = 'https://www.terabox.com/'): string {
+  const toProxy = (value: string): string => {
+    let absolute: string;
+    try {
+      absolute = new URL(value, baseUrl).toString();
+    } catch {
+      return value;
+    }
+    if (!/^https?:\/\//i.test(absolute)) return value;
+    return signSegment(absolute);
+  };
+
+  return playlist
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith('#')) {
+        return trimmed.replace(/URI="([^"]+)"/g, (_match, uri: string) => `URI="${toProxy(uri)}"`);
+      }
+      return toProxy(trimmed);
+    })
+    .join('\n');
+}

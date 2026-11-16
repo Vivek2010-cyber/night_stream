@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#08090e" />
+    <title>Watch · TeraFlix</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="brand-dot"></span>
+        Tera<span class="accent">Flix</span>
+      </a>
+
+      <div class="top-actions">
+        <select id="quality" aria-label="Transcode quality" title="Transcode quality">
+          <option value="480">480p</option>
+          <option value="720" selected>720p</option>
+          <option value="1080">1080p</option>
+        </select>
+        <button class="ghost" id="transcodeBtn" type="button">Transcode</button>
+        <a class="ghost" id="downloadBtn" href="#">Download</a>
+      </div>
+    </header>
+
+    <main class="watch">
+      <div class="stage" id="stage"></div>
+
+      <div class="watch-meta">
+        <div>
+          <h1 id="title">Loading…</h1>
+          <div class="sub" id="sub"></div>
+        </div>
+        <div class="watch-actions">
+          <a class="ghost" id="backLink" href="/">← Back to library</a>
+        </div>
+      </div>
+
+      <div class="hint hidden" id="hint"></div>
+    </main>
+
+    <div class="toast hidden" id="toast" role="status"></div>
+    <script type="module" src="/watch.js"></script>
+  </body>
+</html>
