@@ -53,6 +53,11 @@ function copyHeaders(upstream: globalThis.Response, res: Response, filename?: st
   }
 }
 
+/** A fetch aborted because the browser went away is not a server error. */
+function isClientAbort(error: unknown, res: Response): boolean {
+  return res.destroyed || (error instanceof Error && error.name === 'AbortError');
+}
+
 function pipeBody(body: ReadableStream<Uint8Array> | null, res: Response): void {
   if (!body) {
     res.end();
@@ -170,11 +175,17 @@ export async function streamThumb(res: Response, url: string): Promise<void> {
   const abort = new AbortController();
   res.on('close', () => abort.abort());
 
-  const upstream = await fetch(url, {
-    headers: mediaHeaders(url),
-    redirect: 'follow',
-    signal: abort.signal,
-  });
+  let upstream: globalThis.Response;
+  try {
+    upstream = await fetch(url, {
+      headers: mediaHeaders(url),
+      redirect: 'follow',
+      signal: abort.signal,
+    });
+  } catch (error) {
+    if (isClientAbort(error, res)) return;
+    throw error;
+  }
 
   if (!upstream.ok) {
     res.status(upstream.status === 404 ? 404 : 502).end();
@@ -194,12 +205,18 @@ export async function streamHlsAsset(req: Request, res: Response, url: string): 
   const abort = new AbortController();
   res.on('close', () => abort.abort());
 
-  const upstream = await fetch(url, {
-    method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-    headers: mediaHeaders(url, req.headers.range ? { range: req.headers.range } : {}),
-    redirect: 'follow',
-    signal: abort.signal,
-  });
+  let upstream: globalThis.Response;
+  try {
+    upstream = await fetch(url, {
+      method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+      headers: mediaHeaders(url, req.headers.range ? { range: req.headers.range } : {}),
+      redirect: 'follow',
+      signal: abort.signal,
+    });
+  } catch (error) {
+    if (isClientAbort(error, res)) return;
+    throw error;
+  }
 
   if (!upstream.ok && upstream.status !== 206) {
     res.status(502).json({ error: `Media segment returned ${upstream.status}` });
