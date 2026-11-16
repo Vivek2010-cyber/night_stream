@@ -17,12 +17,15 @@
     "mock": "MOCK=1 APP_PASSWORD=dev npm run dev"
   },
   "dependencies": {
+    "crc-32": "^1.2.2",
     "dotenv": "^18.0.10",
     "express": "^5.1.0",
+    "multer": "^2.5.0",
     "terabox-api": "^2.9.5"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
+    "@types/multer": "^2.3.0",
     "@types/node": "^22.10.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0"

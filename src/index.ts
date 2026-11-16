@@ -1,12 +1,16 @@
 import 'dotenv/config';
 
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
 
 import { cfg } from './config.js';
 import { MockProvider } from './mock.js';
-import { TeraBoxProvider, normalizeDir } from './terabox.js';
+import { TeraBoxProvider, joinPath, kindFor, normalizeDir } from './terabox.js';
 import type { MediaItem, Provider } from './provider.js';
 import {
   clearSession,
@@ -29,6 +33,20 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '32kb' }));
+
+const uploadTmpDir = path.join(os.tmpdir(), 'night-stream-uploads');
+fs.mkdirSync(uploadTmpDir, { recursive: true });
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: uploadTmpDir,
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname || '').slice(0, 16).replace(/[^.\w-]/g, '');
+      cb(null, `${Date.now()}-${crypto.randomUUID()}${ext}`);
+    },
+  }),
+  limits: { fileSize: cfg.uploadMaxBytes, files: 1, fields: 4 },
+});
 
 // ---------------------------------------------------------------- public bits
 app.get('/healthz', (_req, res) => {
@@ -105,6 +123,51 @@ class HttpError extends Error {
   }
 }
 
+/** Multer/busboy decodes multipart names as latin1; restore UTF-8 when possible. */
+function decodeOriginalName(name: string): string {
+  const raw = String(name || '');
+  if (!/[\u0080-\u00ff]/.test(raw)) return raw;
+  const decoded = Buffer.from(raw, 'latin1').toString('utf8');
+  return decoded.includes('\ufffd') ? raw : decoded;
+}
+
+function safeFileName(input: string): string {
+  let name = input
+    .replace(/[\\/]+/g, '_')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '');
+
+  if (!name) name = 'upload';
+
+  const maxBytes = 180;
+  if (Buffer.byteLength(name) > maxBytes) {
+    const dot = name.lastIndexOf('.');
+    const ext = dot > 0 && name.length - dot <= 12 ? name.slice(dot) : '';
+    const stem = ext ? name.slice(0, dot) : name;
+    const allowed = Math.max(1, maxBytes - Buffer.byteLength(ext));
+    let cut = stem;
+    while (Buffer.byteLength(cut) > allowed) cut = cut.slice(0, -1);
+    name = `${cut || 'upload'}${ext}`;
+  }
+
+  return name;
+}
+
+function cleanUploader(value: unknown): string {
+  const raw = typeof value === 'string' ? value : '';
+  const name = raw
+    .replace(/[\\/]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40)
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+
+  return name === '.' || name === '..' ? '' : name;
+}
+
 function crumbsFor(dir: string): Array<{ name: string; dir: string }> {
   const root = libraryRoot();
   const crumbs = [{ name: 'Home', dir: root }];
@@ -158,6 +221,52 @@ app.get('/api/search', async (req, res) => {
 app.get('/api/status', async (_req, res) => {
   const account = await provider.account().catch(() => null);
   res.json({ mock: cfg.mock, root: libraryRoot(), account });
+});
+
+const uploadEnabled = typeof provider.upload === 'function';
+
+app.get('/api/upload/info', (_req, res) => {
+  res.json({
+    enabled: uploadEnabled,
+    maxMB: cfg.uploadMaxMB,
+    maxBytes: cfg.uploadMaxBytes,
+    dir: cfg.uploadDir,
+  });
+});
+
+app.post('/api/upload', upload.single('file'), async (req, res) => {
+  if (!provider.upload) {
+    if (req.file) await fs.promises.rm(req.file.path, { force: true }).catch(() => {});
+    throw new HttpError(501, 'Uploads are not available on this server');
+  }
+  if (!req.file) throw new HttpError(400, 'No file was uploaded');
+
+  const tempPath = req.file.path;
+  try {
+    const uploader = cleanUploader(req.body?.uploader);
+    const remoteDir = uploader ? joinPath(cfg.uploadDir, uploader) : cfg.uploadDir;
+    const fileName = safeFileName(decodeOriginalName(req.file.originalname));
+    const result = await provider.upload(tempPath, fileName, remoteDir);
+
+    if (!result.id) {
+      const items = await provider.list(remoteDir).catch(() => []);
+      result.id = items.find((item) => !item.isDir && item.path === result.path)?.id;
+    }
+
+    const item: MediaItem = {
+      id: result.id ?? '',
+      name: path.basename(result.path),
+      path: result.path,
+      isDir: false,
+      size: result.size,
+      mtime: Math.floor(Date.now() / 1000),
+      kind: kindFor(result.path),
+    };
+
+    res.status(201).json({ ok: true, dir: remoteDir, uploader, item: toDto(item) });
+  } finally {
+    await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+  }
 });
 
 app.get('/api/thumb', async (req, res) => {
@@ -239,8 +348,17 @@ function describeError(error: unknown): string {
 }
 
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  const status = error instanceof HttpError ? error.status : 500;
-  const message = describeError(error);
+  let status = error instanceof HttpError ? error.status : 500;
+  let message = describeError(error);
+
+  if (error instanceof multer.MulterError) {
+    status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    message =
+      error.code === 'LIMIT_FILE_SIZE'
+        ? `File is too large. The limit is ${cfg.uploadMaxMB} MB per file.`
+        : `Upload failed: ${error.message}`;
+  }
+
   if (status >= 500) console.error('[error]', error);
   if (res.headersSent) {
     res.end();

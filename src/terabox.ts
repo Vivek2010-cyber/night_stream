@@ -1,7 +1,10 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import TeraBoxApp from 'terabox-api';
+import CRC32 from 'crc-32';
 import { cfg } from './config.js';
 import { SingleFlight, TtlCache } from './cache.js';
-import type { AccountInfo, Kind, MediaItem, Provider } from './provider.js';
+import type { AccountInfo, Kind, MediaItem, Provider, UploadResult } from './provider.js';
 
 const VIDEO_EXT = new Set([
   'mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'ts', 'm2ts', 'flv', 'wmv', 'mpg', 'mpeg', '3gp', 'ogv',
@@ -143,6 +146,91 @@ function teraError(action: string, res: any): Error {
   return new Error(`TeraBox ${action} failed (errno ${errno ?? '?'}): ${message}${hint}`);
 }
 
+const UPLOAD_CHUNK_SIZE = 4 * 1024 * 1024;
+const HASH_SLICE_SIZE = 256 * 1024;
+const UPLOAD_CONCURRENCY = 3;
+const UPLOAD_RETRIES = 4;
+
+interface FileHashes {
+  file: string;
+  slice: string;
+  crc32: number;
+  chunks: string[];
+}
+
+/** TeraBox needs MD5s for the whole file, the first 256 KB, every chunk, and a CRC-32. */
+async function hashFile(filePath: string): Promise<FileHashes> {
+  const fileHash = crypto.createHash('md5');
+  const sliceHash = crypto.createHash('md5');
+  let chunkHash = crypto.createHash('md5');
+  const chunks: string[] = [];
+
+  let crc = 0;
+  let chunkBytes = 0;
+  let sliceBytes = 0;
+
+  const stream = fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 });
+  for await (const raw of stream) {
+    const data = raw as Buffer;
+    fileHash.update(data);
+    crc = CRC32.buf(data, crc);
+
+    let offset = 0;
+    while (offset < data.length) {
+      const room = UPLOAD_CHUNK_SIZE - chunkBytes;
+      const take = Math.min(room, data.length - offset);
+      const part = data.subarray(offset, offset + take);
+      chunkHash.update(part);
+
+      if (sliceBytes < HASH_SLICE_SIZE) {
+        const slicePart = part.subarray(0, Math.min(part.length, HASH_SLICE_SIZE - sliceBytes));
+        sliceHash.update(slicePart);
+        sliceBytes += slicePart.length;
+      }
+
+      offset += take;
+      chunkBytes += take;
+      if (chunkBytes === UPLOAD_CHUNK_SIZE) {
+        chunks.push(chunkHash.digest('hex'));
+        chunkHash = crypto.createHash('md5');
+        chunkBytes = 0;
+      }
+    }
+  }
+
+  if (chunkBytes > 0) chunks.push(chunkHash.digest('hex'));
+  if (!chunks.length) throw new Error('Cannot upload an empty file');
+
+  return {
+    file: fileHash.digest('hex'),
+    slice: sliceHash.digest('hex'),
+    crc32: crc >>> 0,
+    chunks,
+  };
+}
+
+function cleanFileName(name: string): string {
+  const base = String(name || '').split(/[\\/]/).pop() ?? '';
+  const cleaned = base
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  return cleaned || 'upload';
+}
+
+function uniqueName(name: string, existing: Set<string>): string {
+  if (!existing.has(name.toLowerCase())) return name;
+
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  for (let counter = 1; counter < 1000; counter += 1) {
+    const candidate = `${stem} (${counter})${ext}`;
+    if (!existing.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${stem} (${Date.now()})${ext}`;
+}
+
 function isTransient(error: unknown): boolean {
   const transientCodes = new Set([
     'ECONNRESET',
@@ -193,6 +281,7 @@ export class TeraBoxProvider implements Provider {
   private readonly dlinkCache = new TtlCache<string, string>(8 * 60_000, 800);
   private readonly dlinkInflight = new SingleFlight<string, string>();
   private readonly accountCache = new TtlCache<string, AccountInfo | null>(5 * 60_000, 2);
+  private dirQueue: Promise<unknown> = Promise.resolve();
 
   constructor() {
     this.app = new TeraBoxApp(cfg.ndus || undefined);
@@ -273,6 +362,157 @@ export class TeraBoxProvider implements Provider {
       throw new Error(`TeraBox transcode unavailable: ${reason}`);
     }
     return playlist;
+  }
+
+  /** Create every missing folder along a path (createDir silently renames duplicates). */
+  private ensureDir(dir: string): Promise<void> {
+    const target = normalizeDir(dir);
+    if (target === '/') return Promise.resolve();
+
+    // Serialise folder creation: two racing createDir calls would make TeraBox
+    // rename one of them to "Folder_20260101_120000".
+    const next = this.dirQueue.then(async () => {
+      const parts = target.split('/').filter(Boolean);
+      let current = '/';
+
+      for (const name of parts) {
+        const parent = current;
+        this.listCache.delete(parent);
+        const items = await this.list(parent);
+        const exists = items.some((item) => item.isDir && item.name === name);
+        current = parent === '/' ? `/${name}` : `${parent}/${name}`;
+
+        if (exists) continue;
+
+        const res = await withRetry('create folder', () => this.app.createDir(current));
+        if (res?.errno !== 0) throw teraError('create folder', res);
+        this.listCache.delete(parent);
+      }
+
+      this.listCache.delete(target);
+    });
+
+    this.dirQueue = next.catch(() => {});
+    return next;
+  }
+
+  /** TeraBox hands out a regional upload host (c-all.<domain> may reject with 403). */
+  private async refreshUploadHost(): Promise<void> {
+    try {
+      const res = await withRetry('upload host', () => this.app.getUploadHost(), 2);
+      if (res?.host) this.app.params.uhost = `https://${res.host}`;
+    } catch (error) {
+      console.warn('[terabox] could not refresh upload host:', (error as Error)?.message ?? error);
+    }
+  }
+
+  async upload(filePath: string, fileName: string, remoteDir: string): Promise<UploadResult> {
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile() || stat.size <= 0) throw new Error('Cannot upload an empty file');
+
+    const dir = normalizeDir(remoteDir);
+    await this.ensureDir(dir);
+
+    const existing = new Set((await this.list(dir)).map((item) => item.name.toLowerCase()));
+    const file = uniqueName(cleanFileName(fileName), existing);
+    const size = stat.size;
+    const hash = await hashFile(filePath);
+
+    const data: any = {
+      remote_dir: dir,
+      file,
+      size,
+      hash,
+      upload_id: '',
+    };
+
+    const pre = await withRetry('precreate', () => this.app.precreateFile(data));
+    if (pre?.errno !== 0) throw teraError('precreate', pre);
+
+    const returnType = Number(pre.return_type ?? pre.returnType ?? 0);
+    const uploadId = String(pre.uploadid ?? pre.upload_id ?? '');
+    data.upload_id = uploadId;
+
+    // return_type 2 means the content already exists on the server ("rapid upload").
+    if (returnType !== 2) {
+      if (!uploadId) throw new Error('TeraBox did not return an upload id');
+      await this.refreshUploadHost();
+
+      const handle = await fs.promises.open(filePath, 'r');
+      try {
+        let next = 0;
+        const worker = async () => {
+          while (next < hash.chunks.length) {
+            const index = next;
+            next += 1;
+
+            const start = index * UPLOAD_CHUNK_SIZE;
+            const length = Math.min(UPLOAD_CHUNK_SIZE, size - start);
+            const buffer = Buffer.allocUnsafe(length);
+            await handle.read(buffer, 0, length, start);
+
+            const expected = hash.chunks[index];
+            const actual = crypto.createHash('md5').update(buffer).digest('hex');
+            if (actual !== expected) throw new Error('The uploaded file changed while it was being read');
+
+            let lastError: unknown;
+            let hostRefreshed = false;
+            for (let attempt = 0; attempt < UPLOAD_RETRIES; attempt += 1) {
+              try {
+                const res = await this.app.uploadChunk(
+                  data,
+                  index,
+                  new Blob([buffer], { type: 'application/octet-stream' }),
+                );
+                if (res?.md5 && res.md5 !== expected) {
+                  throw new Error(`TeraBox rejected chunk ${index + 1} (checksum mismatch)`);
+                }
+                lastError = undefined;
+                break;
+              } catch (error) {
+                lastError = error;
+                if (attempt === UPLOAD_RETRIES - 1) break;
+
+                const forbidden = /Status: 403/.test(String((error as Error)?.message));
+                const retriable =
+                  isTransient(error) || forbidden || Boolean((error as any)?.data?.error_code);
+                if (!retriable) break;
+
+                if (forbidden && !hostRefreshed) {
+                  hostRefreshed = true;
+                  await this.refreshUploadHost();
+                }
+                await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+              }
+            }
+            if (lastError) throw lastError;
+          }
+        };
+
+        const workers = Array.from(
+          { length: Math.min(UPLOAD_CONCURRENCY, hash.chunks.length) },
+          () => worker(),
+        );
+        await Promise.all(workers);
+      } finally {
+        await handle.close();
+      }
+    }
+
+    const created = await withRetry('create file', () => this.app.createFile(data));
+    if (created?.errno !== 0) throw teraError('create file', created);
+
+    const path = created?.path ?? joinPath(dir, file);
+    const id = created?.fs_id ?? created?.info?.fs_id ?? created?.data?.fs_id;
+
+    this.listCache.delete(dir);
+    this.accountCache.delete('account');
+
+    return {
+      id: id === undefined || id === null ? undefined : String(id),
+      path,
+      size,
+    };
   }
 
   async account(): Promise<AccountInfo | null> {

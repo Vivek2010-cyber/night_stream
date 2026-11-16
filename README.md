@@ -18,6 +18,8 @@ Browser ──► Night_stream (Render) ──► TeraBox API (list / search / d
 - Folder browsing, breadcrumbs, file search (recursive, server-side)
 - Poster grid with TeraBox thumbnails, sizes and media-type badges
 - Built-in player: video (native + optional HLS transcode), audio, images, download for everything else
+- **Community uploads:** friends signed in with the shared password can drag files into the library
+  (saved to `/Community` in TeraBox, optionally in a per-person folder)
 - Resume playback + "Continue watching" row (stored in the browser)
 - Password-protected UI with signed HttpOnly session cookies and login rate limiting
 - Range-request streaming proxy with automatic download-link refresh
@@ -63,6 +65,8 @@ npm start                        # http://localhost:3000
 | `TERABOX_HOST` | no | `www.<domain>` | Override just the API host (e.g. `dm.1024terabox.com`) while keeping `TERABOX_DOMAIN` as the registrable domain. |
 | `SESSION_SECRET` | recommended | random per boot | Signs session cookies and media tokens. Random means sessions reset on every restart. |
 | `TERABOX_ROOT` | no | `/` | Folder exposed as the library root. |
+| `UPLOAD_MAX_MB` | no | `512` | Maximum size per uploaded file, in MB (1–4096). TeraBox caps free accounts at 4 GB per file. |
+| `UPLOAD_DIR` | no | `<TERABOX_ROOT>/Community` | Remote folder where UI uploads are saved. A display name creates `<dir>/<name>/`. |
 | `PORT` | no | `3000` | Render sets this automatically. |
 | `TERABOX_STREAM_UA` | no | Chrome UA | User-Agent used for CDN requests. |
 | `HLS_QUALITY` | no | `720` | Default transcode quality (`240`–`1080`). |
@@ -94,6 +98,11 @@ npm start                        # http://localhost:3000
   used. That makes redeploys free of data loss.
 - **Bandwidth:** all video bytes pass through your Render service, because TeraBox download links are
   short-lived and often cookie-bound. Watch your plan's egress quota.
+- **Uploads:** each upload is buffered to a temporary local file, then hashed and sent to TeraBox by the
+  server. The uploaded file lives in TeraBox, so it survives redeploys and sleep; only the job is lost
+  if the instance restarts mid-upload. Keep `UPLOAD_MAX_MB` modest on the free plan (512 MB RAM and an
+  ephemeral disk), and expect TeraBox uploads to be much slower than downloads (~hundreds of KB/s from
+  some regions).
 - **Region:** pick a region close to your viewers; TeraBox CDN latency varies a lot by region.
 - **Custom domain:** add it under Settings → Custom Domain (Render provides TLS).
 
@@ -106,6 +115,8 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 | `GET` | `/api/library?dir=/Movies` | Folder listing + breadcrumbs |
 | `GET` | `/api/search?q=term` | Recursive name search |
 | `GET` | `/api/status` | Provider, root, quota/login info |
+| `GET` | `/api/upload/info` | Upload availability + per-file limit |
+| `POST` | `/api/upload` | Upload one file (`multipart/form-data`: `file`, optional `uploader`) |
 | `GET` | `/api/stream/:fsid` | Range-aware media proxy (`?dl=1&name=…` to download) |
 | `GET` | `/api/thumb?t=…` | Signed thumbnail proxy |
 | `GET` | `/api/hls?p=/path/file.mkv&q=720` | Rewritten HLS playlist for transcoding |
@@ -116,6 +127,9 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 
 - `src/terabox.ts` wraps [`terabox-api`](https://www.npmjs.com/package/terabox-api): list, search,
   `download()` to obtain a direct link, and `getStream()` for HLS.
+- Uploads hash the temp file (MD5 + CRC-32, 4 MB chunks), call TeraBox `precreate`, upload missing
+  chunks (`superfile2`), then `create` the file entry. Missing `/Community` folders are created first;
+  name collisions get a ` (1)` suffix instead of overwriting.
 - Direct links are cached for ~8 minutes and deduplicated with single-flight. A CDN `403/404/410`
   invalidates the cache and retries once with a fresh link.
 - `src/stream.ts` forwards `Range` headers and `206 Partial Content` responses, so `<video>` seeking
@@ -142,9 +156,10 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 ## Security & disclaimer
 
 This is a personal media front-end. Do not make it public without a strong `APP_PASSWORD`; anyone who
-gets in can browse and download your TeraBox files. Running a third-party client against TeraBox may
-violate their Terms of Service, and their API is unofficial and can change or break at any time. Use
-only with content you have the right to access.
+gets in can browse, download **and upload** files to your TeraBox account. Uploads are not moderated:
+share the password only with people you trust, and review what lands in `/Community`. Running a
+third-party client against TeraBox may violate their Terms of Service, and their API is unofficial and
+can change or break at any time. Use only with content you have the right to access.
 
 ## License
 

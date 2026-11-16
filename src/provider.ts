@@ -21,6 +21,12 @@ export interface AccountInfo {
   vip?: boolean;
 }
 
+export interface UploadResult {
+  id?: string;
+  path: string;
+  size: number;
+}
+
 export interface Provider {
   readonly name: string;
   list(dir: string): Promise<MediaItem[]>;
@@ -32,6 +38,8 @@ export interface Provider {
   /** Fetch an HLS playlist for on-the-fly transcoding. */
   hls(path: string, quality: string): Promise<string>;
   account(): Promise<AccountInfo | null>;
+  /** Upload a local temp file into a remote folder. */
+  upload?(filePath: string, fileName: string, remoteDir: string): Promise<UploadResult>;
   /** Mock mode only: a local file that can be served with Range support. */
   localFile?(fsid: string): string | null;
 }

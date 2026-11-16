@@ -34,6 +34,18 @@ const els = {
   acct: document.getElementById('acct'),
   logoutBtn: document.getElementById('logoutBtn'),
   toast: document.getElementById('toast'),
+  uploadBtn: document.getElementById('uploadBtn'),
+  uploadModal: document.getElementById('uploadModal'),
+  uploadClose: document.getElementById('uploadClose'),
+  uploaderInput: document.getElementById('uploaderInput'),
+  dropzone: document.getElementById('dropzone'),
+  fileInput: document.getElementById('fileInput'),
+  uploadList: document.getElementById('uploadList'),
+  uploadStart: document.getElementById('uploadStart'),
+  uploadStatus: document.getElementById('uploadStatus'),
+  uploadLimit: document.getElementById('uploadLimit'),
+  uploadDirLabel: document.getElementById('uploadDirLabel'),
+  uploadView: document.getElementById('uploadView'),
 };
 
 const ICONS = {
@@ -342,6 +354,10 @@ els.logoutBtn.addEventListener('click', async () => {
 });
 
 document.addEventListener('keydown', (event) => {
+  if (!els.uploadModal.classList.contains('hidden')) {
+    if (event.key === 'Escape') closeUpload();
+    return;
+  }
   if (event.key === '/' && document.activeElement !== els.searchInput) {
     event.preventDefault();
     els.searchInput.focus();
@@ -362,3 +378,291 @@ if (state.q) {
     els.empty.innerHTML = `${ICONS.inbox}<strong>Could not load the library</strong><span>${error.message}</span>`;
   });
 }
+
+/* ------------------------------------------------------------------ uploads */
+const UPLOADER_KEY = 'night_stream.uploader';
+const uploadState = { enabled: false, maxBytes: 0, dir: '', files: [], busy: false };
+
+function setUploadStatus(text) {
+  els.uploadStatus.textContent = text || '';
+}
+
+function openUpload() {
+  if (!uploadState.enabled) return;
+  els.uploadModal.classList.remove('hidden');
+  document.body.classList.add('modal-open');
+  els.uploadView.classList.add('hidden');
+  setUploadStatus('');
+  els.uploaderInput.focus();
+}
+
+function closeUpload() {
+  if (uploadState.busy) return;
+  els.uploadModal.classList.add('hidden');
+  document.body.classList.remove('modal-open');
+}
+
+function refreshStartState() {
+  const pending = uploadState.files.some(
+    (entry) => entry.status === 'queued' || entry.status === 'error',
+  );
+  els.uploadStart.disabled = uploadState.busy || !pending;
+  els.uploadStart.textContent = uploadState.busy ? 'Uploading…' : 'Upload';
+}
+
+function makeRow(entry) {
+  const row = document.createElement('li');
+  row.className = 'upload-item';
+
+  const meta = document.createElement('div');
+  meta.className = 'upload-meta';
+  const name = document.createElement('span');
+  name.className = 'upload-name';
+  name.textContent = entry.file.name;
+  name.title = entry.file.name;
+  const pct = document.createElement('span');
+  pct.className = 'upload-pct';
+  meta.append(name, pct);
+
+  const bar = document.createElement('div');
+  bar.className = 'upload-bar';
+  const fill = document.createElement('span');
+  bar.append(fill);
+
+  const msg = document.createElement('div');
+  msg.className = 'upload-msg';
+  msg.textContent = 'Queued';
+
+  row.append(meta, bar, msg);
+  els.uploadList.append(row);
+  Object.assign(entry, { row, fill, pct, msg });
+}
+
+function updateRow(entry) {
+  if (!entry.row) return;
+
+  entry.fill.style.width = `${Math.round(entry.progress * 100)}%`;
+  entry.row.classList.toggle('done', entry.status === 'done');
+  entry.row.classList.toggle('error', entry.status === 'error');
+
+  if (entry.status === 'queued') {
+    entry.pct.textContent = fmtBytes(entry.file.size);
+    entry.msg.textContent = 'Queued';
+  } else if (entry.status === 'uploading') {
+    entry.pct.textContent = `${Math.round(entry.progress * 100)}%`;
+    entry.msg.textContent = entry.message || 'Uploading…';
+  } else if (entry.status === 'done') {
+    entry.pct.textContent = 'Done';
+    entry.msg.textContent = fmtBytes(entry.file.size);
+  } else {
+    entry.pct.textContent = 'Failed';
+    entry.msg.textContent = entry.message || 'Upload failed';
+  }
+}
+
+function addFiles(fileList) {
+  let added = 0;
+
+  for (const file of Array.from(fileList || [])) {
+    if (!file || !file.name) continue;
+    if (!file.size) {
+      toast(`${file.name} is empty`);
+      continue;
+    }
+    if (uploadState.maxBytes && file.size > uploadState.maxBytes) {
+      toast(`${file.name} is larger than ${fmtBytes(uploadState.maxBytes)}`);
+      continue;
+    }
+
+    const duplicate = uploadState.files.some(
+      (entry) =>
+        entry.file.name === file.name &&
+        entry.file.size === file.size &&
+        entry.file.lastModified === file.lastModified,
+    );
+    if (duplicate) continue;
+
+    const entry = { file, status: 'queued', progress: 0, message: '' };
+    uploadState.files.push(entry);
+    makeRow(entry);
+    updateRow(entry);
+    added += 1;
+  }
+
+  if (added) refreshStartState();
+}
+
+function uploadOne(entry) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload');
+    xhr.responseType = 'json';
+
+    xhr.upload.addEventListener('progress', (event) => {
+      if (!event.lengthComputable) return;
+      entry.progress = Math.min(0.99, event.loaded / event.total);
+      entry.message = entry.progress >= 0.99 ? 'Saving to TeraBox…' : 'Uploading…';
+      updateRow(entry);
+    });
+
+    xhr.addEventListener('load', () => {
+      if (xhr.status === 401) {
+        location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+        reject(new Error('Not signed in'));
+        return;
+      }
+      const data = xhr.response || {};
+      if (xhr.status >= 200 && xhr.status < 300) {
+        entry.progress = 1;
+        resolve(data);
+      } else {
+        reject(new Error(data.error || `Upload failed (${xhr.status})`));
+      }
+    });
+    xhr.addEventListener('error', () => reject(new Error('Network error while uploading')));
+    xhr.addEventListener('abort', () => reject(new Error('Upload cancelled')));
+
+    const form = new FormData();
+    form.append('uploader', els.uploaderInput.value.trim());
+    form.append('file', entry.file);
+    xhr.send(form);
+  });
+}
+
+async function startUpload() {
+  if (uploadState.busy) return;
+
+  const pending = uploadState.files.filter(
+    (entry) => entry.status === 'queued' || entry.status === 'error',
+  );
+  if (!pending.length) return;
+
+  uploadState.busy = true;
+  els.uploadView.classList.add('hidden');
+  els.uploaderInput.disabled = true;
+  refreshStartState();
+
+  try {
+    const uploader = els.uploaderInput.value.trim();
+    if (uploader) localStorage.setItem(UPLOADER_KEY, uploader);
+    else localStorage.removeItem(UPLOADER_KEY);
+  } catch {
+    /* private mode */
+  }
+
+  let done = 0;
+  let failed = 0;
+  let lastDir = uploadState.dir;
+
+  for (let index = 0; index < pending.length; index += 1) {
+    const entry = pending[index];
+    entry.status = 'uploading';
+    entry.progress = 0;
+    entry.message = 'Uploading…';
+    updateRow(entry);
+    setUploadStatus(`Uploading ${index + 1} of ${pending.length}…`);
+
+    try {
+      const data = await uploadOne(entry);
+      if (data && typeof data.dir === 'string') lastDir = data.dir;
+      entry.status = 'done';
+      done += 1;
+    } catch (error) {
+      entry.status = 'error';
+      entry.message = error.message;
+      failed += 1;
+    }
+    updateRow(entry);
+  }
+
+  uploadState.busy = false;
+  els.uploaderInput.disabled = false;
+  refreshStartState();
+
+  if (done) {
+    toast(`Uploaded ${done} file${done === 1 ? '' : 's'} to ${lastDir}`);
+    els.uploadView.href = `/?dir=${encodeURIComponent(lastDir)}`;
+    els.uploadView.classList.remove('hidden');
+    if (!state.q) await loadLibrary().catch(() => {});
+  }
+
+  setUploadStatus(
+    failed
+      ? `${done} uploaded, ${failed} failed. Try the failed files again.`
+      : done
+        ? 'All files uploaded.'
+        : '',
+  );
+}
+
+async function initUpload() {
+  try {
+    const info = await api('/api/upload/info');
+    if (!info.enabled) return;
+
+    uploadState.enabled = true;
+    uploadState.maxBytes = Number(info.maxBytes) || 0;
+    uploadState.dir = info.dir || '/Community';
+    els.uploadLimit.textContent = `up to ${fmtBytes(uploadState.maxBytes)}`;
+    els.uploadDirLabel.textContent = uploadState.dir;
+    els.uploadBtn.classList.remove('hidden');
+
+    try {
+      els.uploaderInput.value = localStorage.getItem(UPLOADER_KEY) || '';
+    } catch {
+      /* private mode */
+    }
+  } catch {
+    /* uploads unavailable */
+  }
+}
+
+els.uploadBtn.addEventListener('click', openUpload);
+els.uploadClose.addEventListener('click', closeUpload);
+els.uploadModal.querySelector('[data-upload-close]').addEventListener('click', closeUpload);
+els.uploadStart.addEventListener('click', startUpload);
+
+els.dropzone.addEventListener('click', () => els.fileInput.click());
+els.fileInput.addEventListener('click', (event) => event.stopPropagation());
+els.dropzone.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    els.fileInput.click();
+  }
+});
+
+els.fileInput.addEventListener('change', () => {
+  addFiles(els.fileInput.files);
+  els.fileInput.value = '';
+});
+
+for (const type of ['dragenter', 'dragover']) {
+  els.dropzone.addEventListener(type, (event) => {
+    event.preventDefault();
+    els.dropzone.classList.add('dragging');
+  });
+}
+for (const type of ['dragleave', 'dragend']) {
+  els.dropzone.addEventListener(type, () => els.dropzone.classList.remove('dragging'));
+}
+els.dropzone.addEventListener('drop', (event) => {
+  event.preventDefault();
+  els.dropzone.classList.remove('dragging');
+  addFiles(event.dataTransfer?.files);
+});
+
+// Dropping files outside the drop zone should not navigate away from the app.
+window.addEventListener('dragover', (event) => {
+  if (event.dataTransfer?.types?.includes('Files')) event.preventDefault();
+});
+window.addEventListener('drop', (event) => {
+  if (event.dataTransfer?.types?.includes('Files')) event.preventDefault();
+});
+
+window.addEventListener('beforeunload', (event) => {
+  if (!uploadState.busy) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
+
+initUpload();

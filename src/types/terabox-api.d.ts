@@ -15,5 +15,10 @@ declare module 'terabox-api' {
     getQuota(): Promise<any>;
     getCurrentUserInfo(): Promise<any>;
     filemanager(operation: string, params: Record<string, any>): Promise<any>;
+    createDir(remoteDir: string): Promise<any>;
+    getUploadHost(): Promise<any>;
+    precreateFile(data: any): Promise<any>;
+    uploadChunk(data: any, partseq: number, blob: any, reqHandler?: any, signal?: AbortSignal): Promise<any>;
+    createFile(data: any): Promise<any>;
   }
 }

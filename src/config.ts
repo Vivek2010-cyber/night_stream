@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 
 function flag(value: string | undefined): boolean {
   return value === '1' || value === 'true';
@@ -28,6 +29,15 @@ const hostParts = rawHost.split('.').filter(Boolean);
 const registrableDomain = (hostParts.length > 2 ? hostParts.slice(-2) : hostParts).join('.') || 'terabox.com';
 const explicitHost = (process.env.TERABOX_HOST ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
 
+const uploadMaxMB = Math.min(4096, Math.max(1, Number(process.env.UPLOAD_MAX_MB ?? 512) || 512));
+const libraryRoot = process.env.TERABOX_ROOT?.trim() || '/';
+const rawUploadDir =
+  process.env.UPLOAD_DIR?.trim() || `${libraryRoot === '/' ? '' : libraryRoot.replace(/\/+$/, '')}/Community`;
+const uploadDir =
+  path.posix
+    .normalize(`/${rawUploadDir.replace(/^\/+/, '')}`)
+    .replace(/\/+$/, '') || '/Community';
+
 export const cfg = {
   port: Number(process.env.PORT ?? 3000),
   host: process.env.HOST ?? '0.0.0.0',
@@ -40,7 +50,10 @@ export const cfg = {
   // separate TERABOX_HOST. Regional mirrors may serve authenticated sessions from
   // `dm.` while `www.` still reports not-signed-in.
   teraboxHost: explicitHost || (hostParts.length > 2 ? rawHost : `www.${registrableDomain}`),
-  root: process.env.TERABOX_ROOT?.trim() || '/',
+  root: libraryRoot,
+  uploadMaxMB,
+  uploadMaxBytes: uploadMaxMB * 1024 * 1024,
+  uploadDir,
   password: password || 'dev',
   sessionSecret: process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex'),
   insecureCookies: flag(process.env.INSECURE_COOKIES),

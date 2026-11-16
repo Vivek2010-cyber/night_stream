@@ -14,6 +14,12 @@ services:
         generateValue: true
       - key: TERABOX_ROOT
         value: /
+      # Uploads from the UI land here (friends can add files to the library).
+      - key: UPLOAD_DIR
+        value: /Community
+      # Per-file upload cap in MB. Keep this modest on the free Render plan.
+      - key: UPLOAD_MAX_MB
+        value: 512
       # Your region redirects to 1024terabox.com, and the session is served from
       # dm.1024terabox.com. Change back to terabox.com if TeraBox changes this.
       - key: TERABOX_DOMAIN

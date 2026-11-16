@@ -26,6 +26,13 @@
 
       <div class="top-actions">
         <span class="acct" id="acct"></span>
+        <button class="primary upload-trigger hidden" id="uploadBtn" type="button" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12 16V4m0 0L7 9m5-5 5 5"></path>
+            <path d="M4 16v2.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V16"></path>
+          </svg>
+          Upload
+        </button>
         <button class="ghost" id="logoutBtn" type="button">Log out</button>
       </div>
     </header>
@@ -51,6 +58,43 @@
     </main>
 
     <div class="toast hidden" id="toast" role="status"></div>
+
+    <div class="modal hidden" id="uploadModal" role="dialog" aria-modal="true" aria-labelledby="uploadTitle">
+      <div class="modal-backdrop" data-upload-close></div>
+      <div class="modal-card">
+        <header class="modal-head">
+          <div>
+            <h2 id="uploadTitle">Upload to Night_stream</h2>
+            <p>Files are added to <code id="uploadDirLabel">/Community</code> and appear in the library for everyone.</p>
+          </div>
+          <button class="modal-close" id="uploadClose" type="button" aria-label="Close upload dialog">×</button>
+        </header>
+
+        <label class="upload-field">
+          <span>Your name <small>optional · creates a personal folder</small></span>
+          <input id="uploaderInput" type="text" maxlength="40" placeholder="e.g. Alex" autocomplete="nickname" />
+        </label>
+
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose files to upload">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M12 16V4m0 0L7 9m5-5 5 5"></path>
+            <path d="M4 16v2.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V16"></path>
+          </svg>
+          <strong>Drop files here</strong>
+          <span>or click to browse · <span id="uploadLimit">up to 512 MB</span> per file</span>
+          <input id="fileInput" type="file" multiple hidden />
+        </div>
+
+        <ul class="upload-list" id="uploadList"></ul>
+
+        <footer class="modal-foot">
+          <a class="upload-view hidden" id="uploadView" href="/">View in library →</a>
+          <span class="upload-status" id="uploadStatus"></span>
+          <button class="primary" id="uploadStart" type="button" disabled>Upload</button>
+        </footer>
+      </div>
+    </div>
+
     <script type="module" src="/app.js"></script>
   </body>
 </html>
