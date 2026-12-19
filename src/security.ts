@@ -29,6 +29,7 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
   res.setHeader(
     'Permissions-Policy',
     'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
@@ -49,8 +50,8 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
 
 /**
  * Cheap CSRF defence for state-changing API calls. SameSite=Lax already blocks
- * cross-site form POSTs in modern browsers; this also rejects forged Origin /
- * Sec-Fetch-Site values when a browser supplies them.
+ * cross-site form POSTs in modern browsers; this also requires a browser-style
+ * Origin / Sec-Fetch-Site and rejects forged or missing values.
  */
 export function csrfGuard(req: Request, res: Response, next: NextFunction): void {
   if (SAFE_METHODS.has(req.method)) {
@@ -59,12 +60,19 @@ export function csrfGuard(req: Request, res: Response, next: NextFunction): void
   }
 
   const site = req.get('sec-fetch-site');
+  const origin = req.get('origin');
+  // Browsers send at least one of these on mutating requests. Failing closed
+  // prevents header-stripping clients from skipping the check entirely.
+  if (!site && !origin) {
+    res.status(403).json({ error: 'Missing request origin' });
+    return;
+  }
+
   if (site && site !== 'same-origin' && site !== 'none') {
     res.status(403).json({ error: 'Cross-site request rejected' });
     return;
   }
 
-  const origin = req.get('origin');
   if (origin) {
     let host = '';
     try {
@@ -72,8 +80,8 @@ export function csrfGuard(req: Request, res: Response, next: NextFunction): void
     } catch {
       host = '';
     }
-    const expected = req.get('host') || '';
-    if (!host || host !== expected) {
+    const expected = (req.get('host') || '').toLowerCase();
+    if (!host || host.toLowerCase() !== expected) {
       res.status(403).json({ error: 'Cross-site request rejected' });
       return;
     }
@@ -101,7 +109,7 @@ export function isAllowedMediaUrl(value: string): boolean {
 export function redact(text: string): string {
   return text
     .replace(/(ndus=)[^;\s"']+/gi, '$1[redacted]')
-    .replace(/([?&](?:sign|token|dkey|auth|key)=)[^&\s"']+/gi, '$1[redacted]')
+    .replace(/([?&](?:sign|token|dkey|auth|key|t)=)[^&\s"']+/gi, '$1[redacted]')
     .replace(/(cookie:\s*)[^\n"']+/gi, '$1[redacted]');
 }
 

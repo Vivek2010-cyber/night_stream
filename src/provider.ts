@@ -37,6 +37,8 @@ export interface Provider {
   forgetDlink(fsid: string): void;
   /** Drop cached folder listings after an out-of-band change (optional). */
   invalidate?(dir?: string): void;
+  /** Whether an fs_id is known to belong to the exposed library (optional). */
+  isKnown?(fsid: string): boolean;
   /** Fetch an HLS playlist for on-the-fly transcoding. */
   hls(path: string, quality: string): Promise<string>;
   account(): Promise<AccountInfo | null>;

@@ -119,13 +119,36 @@ app.post('/api/login', (req: Request, res: Response) => {
 // Static assets are harmless without a session. HTML lives in views/ and is only
 // served by the authenticated routes below, so /index.html cannot be loaded by
 // someone who does not know the password.
-app.use(express.static(publicDir, { index: false, maxAge: 0, etag: true, dotfiles: 'deny' }));
+app.get('/robots.txt', (_req, res) => {
+  res.type('text/plain');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.send('User-agent: *\nDisallow: /\n');
+});
+
+app.use(
+  express.static(publicDir, {
+    index: false,
+    maxAge: 0,
+    etag: true,
+    dotfiles: 'deny',
+    setHeaders: (res, filePath) => {
+      // The app scripts/styles change with deploys, so revalidate them; the
+      // pinned vendored player and icon can be cached aggressively.
+      res.setHeader(
+        'Cache-Control',
+        /[\\/]vendor[\\/]|[\\/]favicon\.svg$/.test(filePath)
+          ? 'public, max-age=604800, immutable'
+          : 'no-cache',
+      );
+    },
+  }),
+);
 
 // ------------------------------------------------------------- everything else
 app.use(requireAuth);
 
-app.post('/api/logout', (_req, res) => {
-  clearSession(res);
+app.post('/api/logout', (req, res) => {
+  clearSession(req, res);
   res.json({ ok: true });
 });
 
@@ -140,12 +163,32 @@ app.get('/watch', (_req, res) => {
 });
 
 function libraryRoot(): string {
-  return cfg.root === '/' ? '/' : cfg.root.replace(/\/+$/, '');
+  return cfg.root;
+}
+
+/** Paths returned by the provider must stay inside the exposed root. */
+function withinLibrary(remotePath: string): boolean {
+  const root = libraryRoot();
+  if (typeof remotePath !== 'string' || !remotePath.startsWith('/')) return false;
+  if (/[\\\u0000-\u001f\u007f]/.test(remotePath)) return false;
+  if (remotePath.split('/').some((part) => part === '.' || part === '..')) return false;
+  return root === '/' || remotePath === root || remotePath.startsWith(`${root}/`);
+}
+
+/**
+ * When a subfolder is exposed as the library root, only stream fs_ids this
+ * server has already surfaced inside that root. With root `/` the whole account
+ * is the library, so nothing is restricted.
+ */
+function isStreamable(fsid: string): boolean {
+  if (libraryRoot() === '/') return true;
+  return !provider.isKnown || provider.isKnown(fsid);
 }
 
 function resolveDir(input: unknown): string {
   const raw = typeof input === 'string' && input.trim() ? input.trim() : libraryRoot();
-  const collapsed = `/${raw}`.replace(/\/+/g, '/');
+  // Treat backslashes as separators too: some remote APIs normalise them.
+  const collapsed = `/${raw}`.replace(/[\\/]+/g, '/');
   const dir = normalizeDir(collapsed);
   if (dir.split('/').some((part) => part === '.' || part === '..')) {
     throw new HttpError(400, 'Invalid directory path');
@@ -163,7 +206,7 @@ function resolveRemotePath(input: unknown): string {
   if (!raw || raw.length > 1024 || /[\u0000-\u001f\u007f]/.test(raw)) {
     throw new HttpError(400, 'Invalid file path');
   }
-  const parts = `/${raw}`.replace(/\/+/g, '/').split('/').filter(Boolean);
+  const parts = `/${raw}`.replace(/[\\/]+/g, '/').split('/').filter(Boolean);
   if (parts.some((part) => part === '.' || part === '..')) {
     throw new HttpError(400, 'Invalid file path');
   }
@@ -265,10 +308,11 @@ app.get('/api/library', async (req, res) => {
   // The UI sends refresh=1 after uploads or when the tab regains focus, so a
   // file deleted in the TeraBox app disappears without waiting for the cache.
   if (req.query.refresh === '1') provider.invalidate?.(dir);
-  const [items, account] = await Promise.all([
+  const [listed, account] = await Promise.all([
     provider.list(dir),
     provider.account().catch(() => null),
   ]);
+  const items = listed.filter((item) => withinLibrary(item.path));
   res.json({ dir, crumbs: crumbsFor(dir), items: items.map(toDto), account });
 });
 
@@ -278,7 +322,7 @@ app.get('/api/search', async (req, res) => {
     res.json({ q: '', items: [] });
     return;
   }
-  const items = await provider.search(term);
+  const items = (await provider.search(term)).filter((item) => withinLibrary(item.path));
   res.json({ q: term, items: items.map(toDto) });
 });
 
@@ -298,40 +342,56 @@ app.get('/api/upload/info', (_req, res) => {
   });
 });
 
-app.post('/api/upload', upload.single('file'), async (req, res) => {
-  if (!provider.upload) {
-    if (req.file) await fs.promises.rm(req.file.path, { force: true }).catch(() => {});
-    throw new HttpError(501, 'Uploads are not available on this server');
-  }
-  if (!req.file) throw new HttpError(400, 'No file was uploaded');
-
-  const tempPath = req.file.path;
-  try {
-    const uploader = cleanUploader(req.body?.uploader);
-    const remoteDir = uploader ? joinPath(cfg.uploadDir, uploader) : cfg.uploadDir;
-    const fileName = safeFileName(decodeOriginalName(req.file.originalname));
-    const result = await provider.upload(tempPath, fileName, remoteDir);
-
-    if (!result.id) {
-      const items = await provider.list(remoteDir).catch(() => []);
-      result.id = items.find((item) => !item.isDir && item.path === result.path)?.id;
-    }
-
-    const item: MediaItem = {
-      id: result.id ?? '',
-      name: path.basename(result.path),
-      path: result.path,
-      isDir: false,
-      size: result.size,
-      mtime: Math.floor(Date.now() / 1000),
-      kind: kindFor(result.path),
+app.post(
+  '/api/upload',
+  // If the client aborts mid-upload, remove the partial temp file instead of
+  // waiting for the daily boot cleanup.
+  (req, res, next) => {
+    const cleanup = () => {
+      if (req.file?.path) fs.promises.rm(req.file.path, { force: true }).catch(() => {});
     };
+    res.on('close', () => {
+      if (!res.writableEnded) cleanup();
+    });
+    req.on('aborted', cleanup);
+    next();
+  },
+  upload.single('file'),
+  async (req, res) => {
+    if (!provider.upload) {
+      if (req.file) await fs.promises.rm(req.file.path, { force: true }).catch(() => {});
+      throw new HttpError(501, 'Uploads are not available on this server');
+    }
+    if (!req.file) throw new HttpError(400, 'No file was uploaded');
 
-    res.status(201).json({ ok: true, dir: remoteDir, uploader, item: toDto(item) });
-  } finally {
-    await fs.promises.rm(tempPath, { force: true }).catch(() => {});
-  }
-});
+    const tempPath = req.file.path;
+    try {
+      const uploader = cleanUploader(req.body?.uploader);
+      const remoteDir = uploader ? joinPath(cfg.uploadDir, uploader) : cfg.uploadDir;
+      const fileName = safeFileName(decodeOriginalName(req.file.originalname));
+      const result = await provider.upload(tempPath, fileName, remoteDir);
+
+      if (!result.id) {
+        const items = await provider.list(remoteDir).catch(() => []);
+        result.id = items.find((item) => !item.isDir && item.path === result.path)?.id;
+      }
+
+      const item: MediaItem = {
+        id: result.id ?? '',
+        name: path.basename(result.path),
+        path: result.path,
+        isDir: false,
+        size: result.size,
+        mtime: Math.floor(Date.now() / 1000),
+        kind: kindFor(result.path),
+      };
+
+      res.status(201).json({ ok: true, dir: remoteDir, uploader, item: toDto(item) });
+    } finally {
+      await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+    }
+  },
+);
 
 app.get('/api/thumb', async (req, res) => {
   const url = unsignValue(typeof req.query.t === 'string' ? req.query.t : undefined);
@@ -348,6 +408,10 @@ app.get('/api/stream/:fsid', async (req, res) => {
     res.status(400).json({ error: 'Invalid file id' });
     return;
   }
+  if (!isStreamable(fsid)) {
+    res.status(404).json({ error: 'File not found' });
+    return;
+  }
   await streamMedia(req, res, provider, fsid);
 });
 
@@ -355,6 +419,10 @@ app.head('/api/stream/:fsid', async (req, res) => {
   const fsid = String(req.params.fsid ?? '');
   if (!/^\d+$/.test(fsid)) {
     res.status(400).end();
+    return;
+  }
+  if (!isStreamable(fsid)) {
+    res.status(404).end();
     return;
   }
   await streamMedia(req, res, provider, fsid);
@@ -422,7 +490,11 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     message = 'Invalid JSON body';
   }
 
-  if (status >= 500) console.error('[error]', redact(util.inspect(error, { depth: 4 })));
+  if (status >= 500) {
+    console.error('[error]', redact(util.inspect(error, { depth: 4 })));
+    // Keep upstream/TeraBox details in the server log, not in the response.
+    if (cfg.production) message = 'Internal server error';
+  }
   if (res.headersSent) {
     res.end();
     return;

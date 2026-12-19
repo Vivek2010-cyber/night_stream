@@ -6,8 +6,8 @@ const COOKIE_NAME = 'night_stream_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 10;
-// Stops a distributed brute-force from hammering the shared password.
-const LOGIN_GLOBAL_MAX = 500;
+// A hard global cap would let anyone lock out every real user with a burst of
+// bad passwords. Rate limiting stays per client; there is no global denial.
 
 function hmac(data: string): string {
   return crypto.createHmac('sha256', cfg.sessionSecret).update(data).digest('base64url');
@@ -20,9 +20,17 @@ function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-/** Changes whenever APP_PASSWORD changes, which invalidates old sessions. */
+/**
+ * Keyed with SESSION_SECRET so a stolen cookie does not expose an offline
+ * verifier for the password. Still changes with APP_PASSWORD, which revokes
+ * every existing session when the password is rotated.
+ */
 function passwordTag(): string {
-  return crypto.createHash('sha256').update(cfg.password).digest('base64url').slice(0, 16);
+  return crypto
+    .createHmac('sha256', cfg.sessionSecret)
+    .update(`session-tag.${cfg.password}`)
+    .digest('base64url')
+    .slice(0, 16);
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -49,6 +57,14 @@ function isSecure(req: Request): boolean {
   return req.secure || req.headers['x-forwarded-proto'] === 'https';
 }
 
+// Explicit logout revokes the token until its normal expiry. In-memory like the
+// other caches; a password rotation or SESSION_SECRET change revokes everything.
+const revoked = new Map<string, number>();
+
+function tokenFingerprint(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('base64url');
+}
+
 export function isAuthenticated(req: Request): boolean {
   const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
   if (!token) return false;
@@ -60,6 +76,7 @@ export function isAuthenticated(req: Request): boolean {
 
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || exp < Date.now()) return false;
+  if (revoked.has(tokenFingerprint(token))) return false;
 
   return safeEqual(sig, hmac(`${v}.${expStr}.${tag}`));
 }
@@ -78,8 +95,21 @@ export function issueSession(req: Request, res: Response): void {
   });
 }
 
-export function clearSession(res: Response): void {
-  res.clearCookie(COOKIE_NAME, { path: '/' });
+export function clearSession(req: Request, res: Response): void {
+  const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
+  if (token) {
+    const exp = Number(token.split('.')[1]);
+    revoked.set(
+      tokenFingerprint(token),
+      Number.isFinite(exp) && exp > Date.now() ? exp : Date.now() + SESSION_TTL_MS,
+    );
+  }
+  res.clearCookie(COOKIE_NAME, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecure(req),
+  });
 }
 
 export function requireAuth(req: Request, res: Response, next: () => void): void {
@@ -96,12 +126,14 @@ export function requireAuth(req: Request, res: Response, next: () => void): void
 }
 
 const attempts = new Map<string, { count: number; resetAt: number }>();
-let globalWindow = { count: 0, resetAt: 0 };
 
 const pruneTimer = setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of attempts) {
     if (entry.resetAt <= now) attempts.delete(key);
+  }
+  for (const [key, exp] of revoked) {
+    if (exp <= now) revoked.delete(key);
   }
 }, LOGIN_WINDOW_MS);
 pruneTimer.unref();
@@ -113,14 +145,9 @@ function clientKey(req: Request): string {
 /** Returns 0 when a login may proceed, or the seconds to wait when limited. */
 export function loginRetryAfter(req: Request): number {
   const now = Date.now();
-  if (globalWindow.resetAt <= now) globalWindow = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
-
   const entry = attempts.get(clientKey(req));
   if (entry && entry.resetAt > now && entry.count >= LOGIN_MAX_ATTEMPTS) {
     return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-  }
-  if (globalWindow.count >= LOGIN_GLOBAL_MAX) {
-    return Math.max(1, Math.ceil((globalWindow.resetAt - now) / 1000));
   }
   return 0;
 }
@@ -132,8 +159,6 @@ export function noteLoginAttempt(req: Request, success: boolean): void {
     return;
   }
   const now = Date.now();
-  if (globalWindow.resetAt <= now) globalWindow = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
-  globalWindow.count += 1;
 
   const entry = attempts.get(key);
   if (!entry || entry.resetAt <= now) {

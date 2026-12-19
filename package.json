@@ -20,7 +20,6 @@
     "crc-32": "^1.2.2",
     "dotenv": "^18.0.10",
     "express": "^5.1.0",
-    "hls.js": "1.5.20",
     "multer": "^2.5.0",
     "terabox-api": "^2.9.5"
   },
@@ -28,6 +27,7 @@
     "@types/express": "^5.0.0",
     "@types/multer": "^2.3.0",
     "@types/node": "^22.10.0",
+    "hls.js": "1.5.20",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0"
   }

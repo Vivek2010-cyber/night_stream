@@ -5,8 +5,19 @@ function flag(value: string | undefined): boolean {
   return value === '1' || value === 'true';
 }
 
+const production = process.env.NODE_ENV === 'production';
 const mock = flag(process.env.MOCK);
 const password = process.env.APP_PASSWORD?.trim() ?? '';
+
+// Mock mode uses a known default password and a local fixture library. Never let
+// it be enabled accidentally on a public deployment.
+if (mock && production) {
+  console.error(
+    '[config] MOCK=1 is not allowed when NODE_ENV=production.\n' +
+      '         Unset MOCK (or run with NODE_ENV=development) for local demos.',
+  );
+  process.exit(1);
+}
 
 if (!mock && !process.env.TERABOX_NDUS) {
   console.warn('[config] TERABOX_NDUS is not set — the library will be empty until you add it.');
@@ -30,15 +41,29 @@ const registrableDomain = (hostParts.length > 2 ? hostParts.slice(-2) : hostPart
 const explicitHost = (process.env.TERABOX_HOST ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
 
 const uploadMaxMB = Math.min(4096, Math.max(1, Number(process.env.UPLOAD_MAX_MB ?? 512) || 512));
-const libraryRoot = process.env.TERABOX_ROOT?.trim() || '/';
+
+// Normalise the exposed root so `TERABOX_ROOT=Media` and `/Media/` behave the
+// same as `/Media`. Reject traversal segments outright.
+const rawRoot = (process.env.TERABOX_ROOT?.trim() || '/').replace(/\\/g, '/');
+const libraryRoot =
+  rawRoot === '/' ? '/' : `/${rawRoot.replace(/^\/+/, '').replace(/\/+$/, '')}`;
+if (libraryRoot.split('/').some((part) => part === '.' || part === '..')) {
+  console.error('[config] TERABOX_ROOT must not contain "." or ".." path segments.');
+  process.exit(1);
+}
+
 const rawUploadDir =
-  process.env.UPLOAD_DIR?.trim() || `${libraryRoot === '/' ? '' : libraryRoot.replace(/\/+$/, '')}/Community`;
+  process.env.UPLOAD_DIR?.trim() || `${libraryRoot === '/' ? '' : libraryRoot}/Community`;
 const uploadDir =
   path.posix
     .normalize(`/${rawUploadDir.replace(/^\/+/, '')}`)
     .replace(/\/+$/, '') || '/Community';
 
-const production = process.env.NODE_ENV === 'production';
+if (libraryRoot !== '/' && uploadDir !== libraryRoot && !uploadDir.startsWith(`${libraryRoot}/`)) {
+  console.warn(
+    `[config] UPLOAD_DIR (${uploadDir}) is outside TERABOX_ROOT (${libraryRoot}); uploads will not appear in the library.`,
+  );
+}
 
 const DEFAULT_MEDIA_HOSTS = [
   'terabox.com',

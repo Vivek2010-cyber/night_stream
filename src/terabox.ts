@@ -137,6 +137,15 @@ function normalizeDir(dir: string): string {
   return trimmed || '/';
 }
 
+/** True when a remote path is inside the configured library root. */
+function inLibraryRoot(remotePath: string): boolean {
+  const root = cfg.root;
+  if (typeof remotePath !== 'string' || !remotePath.startsWith('/')) return false;
+  if (/[\\\u0000-\u001f\u007f]/.test(remotePath)) return false;
+  if (remotePath.split('/').some((part) => part === '.' || part === '..')) return false;
+  return root === '/' || remotePath === root || remotePath.startsWith(`${root}/`);
+}
+
 function teraError(action: string, res: any): Error {
   const errno = res?.errno;
   const message = res?.errmsg || res?.message || 'unknown error';
@@ -304,6 +313,10 @@ export class TeraBoxProvider implements Provider {
   private readonly dlinkCache = new TtlCache<string, string>(8 * 60_000, 800);
   private readonly dlinkInflight = new SingleFlight<string, string>();
   private readonly accountCache = new TtlCache<string, AccountInfo | null>(5 * 60_000, 2);
+  // fs_ids that were seen in a root-confined listing or search. /api/stream only
+  // accepts these, so a guest cannot stream arbitrary files from the account by
+  // guessing an fs_id that was never exposed by this library.
+  private readonly knownIds = new TtlCache<string, true>(7 * 24 * 60 * 60_000, 50_000);
   private dirQueue: Promise<unknown> = Promise.resolve();
 
   constructor() {
@@ -334,6 +347,7 @@ export class TeraBoxProvider implements Provider {
           return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
         });
 
+      this.remember(items);
       this.listCache.set(target, items);
       return items;
     });
@@ -345,6 +359,16 @@ export class TeraBoxProvider implements Provider {
     else this.listCache.delete(normalizeDir(dir));
   }
 
+  private remember(items: MediaItem[]): void {
+    for (const item of items) {
+      if (item.id && inLibraryRoot(item.path)) this.knownIds.set(item.id, true);
+    }
+  }
+
+  isKnown(fsid: string): boolean {
+    return this.knownIds.get(fsid) === true;
+  }
+
   async search(term: string): Promise<MediaItem[]> {
     const query = term.trim();
     if (!query) return [];
@@ -354,14 +378,19 @@ export class TeraBoxProvider implements Provider {
 
     const results = asArray(res.list ?? res.data?.list)
       .map((entry) => normalizeEntry(entry, '/', false))
-      .filter((item): item is MediaItem => item !== null);
+      .filter((item): item is MediaItem => item !== null)
+      // TeraBox search is account-wide; keep results inside the exposed root.
+      .filter((item) => inLibraryRoot(item.path));
 
     const seen = new Set<string>();
-    return results.filter((item) => {
+    const unique = results.filter((item) => {
       if (seen.has(item.id)) return false;
       seen.add(item.id);
       return true;
     });
+
+    this.remember(unique);
+    return unique;
   }
 
   async dlink(fsid: string): Promise<string> {
@@ -597,16 +626,14 @@ export class TeraBoxProvider implements Provider {
     if (created?.errno !== 0) throw teraError('create file', created);
 
     const path = created?.path ?? joinPath(dir, file);
-    const id = created?.fs_id ?? created?.info?.fs_id ?? created?.data?.fs_id;
+    const rawId = created?.fs_id ?? created?.info?.fs_id ?? created?.data?.fs_id;
+    const id = rawId === undefined || rawId === null ? undefined : String(rawId);
 
+    if (id && inLibraryRoot(path)) this.knownIds.set(id, true);
     this.listCache.delete(dir);
     this.accountCache.delete('account');
 
-    return {
-      id: id === undefined || id === null ? undefined : String(id),
-      path,
-      size,
-    };
+    return { id, path, size };
   }
 
   async account(): Promise<AccountInfo | null> {

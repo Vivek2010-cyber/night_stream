@@ -23,11 +23,12 @@ Not protected against:
 
 | Area | Control |
 | --- | --- |
-| Auth | HMAC-signed HttpOnly cookie, `SameSite=Lax`, `Secure` on HTTPS, 30-day expiry, bound to `APP_PASSWORD` |
-| Passwords | Constant-time comparison over SHA-256 digests (no length leak); 10 failures / 15 min per IP + global cap |
-| CSRF | SameSite cookie + Origin / `Sec-Fetch-Site` check on `POST`/`PUT`/`PATCH`/`DELETE` |
+| Auth | HMAC-signed HttpOnly cookie, `SameSite=Lax`, `Secure` on HTTPS, 30-day expiry, bound to `APP_PASSWORD`; logout revokes the token locally |
+| Passwords | Constant-time comparison over SHA-256 digests (no length leak); 10 failures / 15 min per IP, no global lockout. The cookie carries a **keyed** password tag, not a raw password hash |
+| CSRF | SameSite cookie + required, validated Origin / `Sec-Fetch-Site` on `POST`/`PUT`/`PATCH`/`DELETE` (fails closed when both are absent) |
 | XSS | Strict CSP, no inline scripts, vendored hls.js, `textContent` for user data, HTML/SVG downloads forced to `attachment` |
-| SSRF | Media/thumbnail/segment proxy host allowlist, checked before and after redirects |
+| SSRF | Media/thumbnail/segment proxy host allowlist, checked before and after redirects; 30 s header timeout |
+| Root confinement | Browsing, search and streaming stay under `TERABOX_ROOT`; streams require an fs_id already exposed in that root |
 | Headers | CSP, HSTS on HTTPS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, CORP/COOP |
 | Secrets | `ndus` stays server-side; logs redact cookies and signed-URL tokens; `.env` gitignored |
 | Uploads | One file per request, configurable size cap, sanitized names, random temp names, `0700` temp dir, boot cleanup |

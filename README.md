@@ -15,7 +15,7 @@ Browser ──► Night_stream (Render) ──► TeraBox API (list / search / d
 
 ## Features
 
-- Folder browsing, breadcrumbs, file search (recursive, server-side)
+- Folder browsing, breadcrumbs, root-confined file search (recursive, server-side)
 - Poster grid with TeraBox thumbnails, sizes and media-type badges
 - Built-in player: video (native + optional HLS transcode at the best quality your account allows), audio, images, download for everything else
 - **Community uploads:** friends signed in with the shared password can drag files into the library
@@ -67,7 +67,7 @@ npm start                        # http://localhost:3000
 | `TERABOX_DOMAIN` | no | `terabox.com` | API domain. Set to `1024terabox.com` if `terabox.com` redirects you there; copy the cookie from the same domain. A full host such as `dm.1024terabox.com` is also accepted when the session only works on that subdomain. |
 | `TERABOX_HOST` | no | `www.<domain>` | Override just the API host (e.g. `dm.1024terabox.com`) while keeping `TERABOX_DOMAIN` as the registrable domain. |
 | `SESSION_SECRET` | recommended | random per boot | Signs session cookies and media tokens. Set it in production, otherwise every restart logs everyone out. |
-| `TERABOX_ROOT` | no | `/` | Folder exposed as the library root. |
+| `TERABOX_ROOT` | no | `/` | Folder exposed as the library root. Browsing, search results and streams are confined to it. |
 | `UPLOAD_MAX_MB` | no | `512` | Maximum size per uploaded file, in MB (1–4096). TeraBox caps free accounts at 4 GB per file. |
 | `UPLOAD_DIR` | no | `<TERABOX_ROOT>/Community` | Remote folder where UI uploads are saved. A display name creates `<dir>/<name>/`. |
 | `PORT` | no | `3000` | Render sets this automatically. |
@@ -76,7 +76,7 @@ npm start                        # http://localhost:3000
 | `TERABOX_STREAM_UA` | no | Chrome UA | User-Agent used for CDN requests. |
 | `HLS_QUALITY` | no | `720` | Default transcode quality (`240`–`1080`). |
 | `INSECURE_COOKIES` | no | off | Set to `1` only for plain-HTTP LAN use. |
-| `MOCK` | no | off | `1` = local demo library. |
+| `MOCK` | no | off | `1` = local demo library. Refused when `NODE_ENV=production`. |
 
 ## Deploy to Render
 
@@ -155,9 +155,11 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 What is covered out of the box:
 
 - **Sessions:** HMAC-signed `HttpOnly` cookie; the signature changes with `APP_PASSWORD`, so rotating
-  the password revokes every session. Password comparison is constant-time and hides the length.
-- **Brute force:** per-IP login limit (10 failures / 15 min) plus a global cap, `Retry-After` on 429,
-  and a general per-IP limit on metadata APIs. Media segment traffic is exempt.
+  the password revokes every session. Logging out revokes the token locally. The cookie carries a
+  keyed password tag, and password comparison is constant-time and hides the length.
+- **Brute force:** per-IP login limit (10 failures / 15 min) with `Retry-After` on 429, and a general
+  per-IP limit on metadata APIs. There is no global lockout, so failed guesses from one client cannot
+  sign everyone else out. Media segment traffic is exempt.
 - **CSRF:** `SameSite=Lax` cookies plus an Origin / `Sec-Fetch-Site` check on every mutating request.
 - **XSS:** no inline scripts, strict CSP (`script-src 'self'`), `hls.js` is vendored and served from
   this origin, and user-controlled strings (file names, search terms) are rendered with `textContent`.
@@ -165,7 +167,10 @@ What is covered out of the box:
   `application/octet-stream` + `Content-Disposition: attachment` with `nosniff`, so an uploaded HTML
   or SVG file cannot run as a page on this origin.
 - **SSRF:** media, thumbnail and HLS-segment proxies only fetch allowlisted TeraBox hosts (including
-  after redirects); the signatures are short-lived and never contain the `ndus` cookie.
+  after redirects) and time out while waiting for response headers; the signatures are short-lived and
+  never contain the `ndus` cookie.
+- **Root confinement:** when `TERABOX_ROOT` is a subfolder, browsing, search results and `/api/stream`
+  are limited to files inside it, so the shared password cannot expose the rest of the TeraBox account.
 - **Secrets:** the TeraBox `ndus` cookie never reaches the browser. Error logs redact cookie and
   signed-URL values. `.env` is gitignored.
 - **Uploads:** one file per request, size cap, random temp names in a `0700` directory, orphaned temp

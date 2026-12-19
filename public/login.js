@@ -5,7 +5,15 @@ const error = document.getElementById('error');
 
 function safeNext() {
   const next = new URLSearchParams(location.search).get('next') || '/';
-  return next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  // Reject protocol-relative URLs and backslashes: browsers treat /\host as //host.
+  if (!next.startsWith('/') || /[\\\u0000-\u001f\u007f]/.test(next)) return '/';
+  try {
+    const url = new URL(next, location.origin);
+    if (url.origin !== location.origin) return '/';
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return '/';
+  }
 }
 
 form.addEventListener('submit', async (event) => {

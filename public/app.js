@@ -142,6 +142,12 @@ function parentDirOf(p) {
   return idx <= 0 ? '/' : p.slice(0, idx);
 }
 
+function safeThumb(value) {
+  // Only posters served through this app; localStorage entries should not be
+  // able to turn the grid into a beacon to another origin.
+  return typeof value === 'string' && /^\/api\/(thumb\?|stream\/)/.test(value) ? value : null;
+}
+
 function watchHref(item) {
   const query = new URLSearchParams({
     fsid: item.id,
@@ -150,7 +156,8 @@ function watchHref(item) {
     kind: item.kind || 'other',
     size: String(item.size || 0),
   });
-  if (item.thumb) query.set('thumb', item.thumb);
+  const thumb = safeThumb(item.thumb);
+  if (thumb) query.set('thumb', thumb);
   return `/watch?${query.toString()}`;
 }
 
@@ -163,12 +170,13 @@ function buildCard(item, options = {}) {
   const poster = document.createElement('div');
   poster.className = `poster kind-${item.kind || 'other'}`;
 
-  if (item.thumb) {
+  const thumb = safeThumb(item.thumb);
+  if (thumb) {
     const img = document.createElement('img');
     img.loading = 'lazy';
     img.decoding = 'async';
     img.alt = '';
-    img.src = item.thumb;
+    img.src = thumb;
     img.addEventListener('error', () => img.remove(), { once: true });
     poster.append(img);
   }

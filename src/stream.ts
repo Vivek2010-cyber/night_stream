@@ -16,6 +16,10 @@ const PASS_THROUGH_HEADERS = [
   'etag',
 ];
 
+// Abort only while waiting for response headers. Once a media body is streaming
+// it can legitimately take much longer than this.
+const UPSTREAM_HEADER_TIMEOUT_MS = 30_000;
+
 function isTeraboxHost(hostname: string): boolean {
   return /(^|\.)(terabox|dubox|teraboxapp|1024terabox|1024tera)\.(com|app)$/i.test(hostname);
 }
@@ -129,16 +133,18 @@ export async function streamMedia(req: Request, res: Response, provider: Provide
       return;
     }
 
-    currentAbort = new AbortController();
+    const controller = new AbortController();
+    currentAbort = controller;
     const headers = mediaHeaders(url, range ? { range } : {});
 
     let upstream: globalThis.Response;
+    const headerTimer = setTimeout(() => controller.abort(), UPSTREAM_HEADER_TIMEOUT_MS);
     try {
       upstream = await fetch(url, {
         method: isHead ? 'HEAD' : 'GET',
         headers,
         redirect: 'follow',
-        signal: currentAbort.signal,
+        signal: controller.signal,
       });
     } catch (error) {
       if (res.destroyed) return;
@@ -147,6 +153,8 @@ export async function streamMedia(req: Request, res: Response, provider: Provide
         continue;
       }
       throw error;
+    } finally {
+      clearTimeout(headerTimer);
     }
 
     if (!isAllowedMediaUrl(upstream.url)) {
@@ -162,11 +170,8 @@ export async function streamMedia(req: Request, res: Response, provider: Provide
     }
 
     if (!upstream.ok && upstream.status !== 206) {
-      const detail = await upstream.text().catch(() => '');
-      res.status(502).json({
-        error: `TeraBox CDN returned ${upstream.status}`,
-        detail: detail.slice(0, 300) || undefined,
-      });
+      await upstream.body?.cancel().catch(() => {});
+      res.status(502).json({ error: `TeraBox CDN returned ${upstream.status}` });
       return;
     }
 
@@ -208,6 +213,12 @@ export async function streamThumb(res: Response, url: string): Promise<void> {
   const abort = new AbortController();
   res.on('close', () => abort.abort());
 
+  let timedOut = false;
+  const headerTimer = setTimeout(() => {
+    timedOut = true;
+    abort.abort();
+  }, UPSTREAM_HEADER_TIMEOUT_MS);
+
   let upstream: globalThis.Response;
   try {
     upstream = await fetch(url, {
@@ -216,8 +227,10 @@ export async function streamThumb(res: Response, url: string): Promise<void> {
       signal: abort.signal,
     });
   } catch (error) {
-    if (isClientAbort(error, res)) return;
+    if (isClientAbort(error, res) && !timedOut) return;
     throw error;
+  } finally {
+    clearTimeout(headerTimer);
   }
 
   if (!isAllowedMediaUrl(upstream.url)) {
@@ -257,6 +270,12 @@ export async function streamHlsAsset(req: Request, res: Response, url: string): 
   const abort = new AbortController();
   res.on('close', () => abort.abort());
 
+  let timedOut = false;
+  const headerTimer = setTimeout(() => {
+    timedOut = true;
+    abort.abort();
+  }, UPSTREAM_HEADER_TIMEOUT_MS);
+
   let upstream: globalThis.Response;
   try {
     upstream = await fetch(url, {
@@ -266,8 +285,10 @@ export async function streamHlsAsset(req: Request, res: Response, url: string): 
       signal: abort.signal,
     });
   } catch (error) {
-    if (isClientAbort(error, res)) return;
+    if (isClientAbort(error, res) && !timedOut) return;
     throw error;
+  } finally {
+    clearTimeout(headerTimer);
   }
 
   if (!isAllowedMediaUrl(upstream.url)) {
