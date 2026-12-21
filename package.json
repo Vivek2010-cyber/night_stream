@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "fixtures": "bash scripts/make-fixtures.sh",
     "mirror": "npm run build && node scripts/mirror.mjs",
+    "upload-url": "npm run build && node scripts/upload-url.mjs",
     "mock": "MOCK=1 APP_PASSWORD=dev npm run dev"
   },
   "dependencies": {

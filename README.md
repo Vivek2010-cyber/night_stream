@@ -177,6 +177,10 @@ How it behaves:
   npm run mirror -- --all --min-size 120         # only files of 120 MB or more
   npm run mirror -- --all --dry-run              # show what would be copied
   npm run mirror -- --fsid 400770110314360 --name "movie.mp4"
+  npm run mirror -- --all --dry-run              # show what would be copied
+  # Generate a temporary upload link (default 12 h) so a friend with the file can
+  # PUT it straight into the cache without sharing your S3 keys:
+  npm run upload-url -- 400770110314360 "movie.mkv" --hours 12
   ```
 
 - Files uploaded through the site still go to TeraBox; they get cached the first time they are played.
