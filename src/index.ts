@@ -24,8 +24,15 @@ import {
   unsignValue,
   verifyPassword,
 } from './auth.js';
-import { csrfGuard, limitRequests, RateLimiter, redact, securityHeaders } from './security.js';
-import { rewritePlaylist, streamHlsAsset, streamMedia, streamThumb } from './stream.js';
+import {
+  csrfGuard,
+  isAllowedMediaUrl,
+  limitRequests,
+  RateLimiter,
+  redact,
+  securityHeaders,
+} from './security.js';
+import { probeMedia, rewritePlaylist, streamHlsAsset, streamMedia, streamThumb } from './stream.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
@@ -314,6 +321,16 @@ app.get('/api/library', async (req, res) => {
   ]);
   const items = listed.filter((item) => withinLibrary(item.path));
   res.json({ dir, crumbs: crumbsFor(dir), items: items.map(toDto), account });
+
+  // Warm download links for the first few playable items so pressing play does
+  // not wait on a TeraBox API round trip. Cached links make repeat loads free.
+  if (cfg.prefetchDlinks > 0 && provider.prefetchDlink) {
+    const ids = items
+      .filter((item) => !item.isDir && (item.kind === 'video' || item.kind === 'audio'))
+      .slice(0, cfg.prefetchDlinks)
+      .map((item) => item.id);
+    void Promise.allSettled(ids.map((id) => provider.prefetchDlink!(id)));
+  }
 });
 
 app.get('/api/search', async (req, res) => {
@@ -329,6 +346,22 @@ app.get('/api/search', async (req, res) => {
 app.get('/api/status', async (_req, res) => {
   const account = await provider.account().catch(() => null);
   res.json({ mock: cfg.mock, root: libraryRoot(), account });
+});
+
+/** Speed test: resolve the link and pull a few MB from TeraBox right now. */
+app.get('/api/diag/stream', async (req, res) => {
+  const fsid = String(req.query.fsid ?? '');
+  if (!/^\d+$/.test(fsid)) throw new HttpError(400, 'fsid must be a numeric TeraBox file id');
+  if (!isStreamable(fsid)) throw new HttpError(404, 'File not found');
+  if (provider.localFile) throw new HttpError(400, 'Diagnostics need a real TeraBox account');
+
+  const startedAt = Date.now();
+  const url = await provider.dlink(fsid);
+  const resolveMs = Date.now() - startedAt;
+  if (!isAllowedMediaUrl(url)) throw new HttpError(502, 'TeraBox returned an unexpected download host');
+
+  const probe = await probeMedia(url);
+  res.json({ fsid, resolveMs, probe });
 });
 
 const uploadEnabled = typeof provider.upload === 'function';

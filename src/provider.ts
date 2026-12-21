@@ -35,6 +35,8 @@ export interface Provider {
   dlink(fsid: string): Promise<string>;
   /** Drop a cached download URL after the CDN rejects it. */
   forgetDlink(fsid: string): void;
+  /** Resolve (and cache) a download URL ahead of time. Best effort. */
+  prefetchDlink?(fsid: string): Promise<void>;
   /** Drop cached folder listings after an out-of-band change (optional). */
   invalidate?(dir?: string): void;
   /** Whether an fs_id is known to belong to the exposed library (optional). */

@@ -259,7 +259,14 @@ async function transcode() {
     const playlistUrl = `/api/hls?p=${encodeURIComponent(remotePath)}&q=${encodeURIComponent(els.quality.value)}`;
 
     if (Hls.isSupported()) {
-      hls = new Hls({ maxBufferLength: 30, maxMaxBufferLength: 90, enableWorker: true });
+      // A smaller buffer reaches playable state sooner; the rest fills behind playback.
+      hls = new Hls({
+        maxBufferLength: 20,
+        maxMaxBufferLength: 60,
+        enableWorker: true,
+        startLevel: -1,
+        capLevelToPlayerSize: true,
+      });
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         hideStatus();
         video.play().catch(() => {});
@@ -301,7 +308,8 @@ function mountVideo() {
   video = document.createElement('video');
   video.controls = true;
   video.playsInline = true;
-  video.preload = 'metadata';
+  // Buffer the opening seconds right away instead of waiting for a click.
+  video.preload = 'auto';
   video.autoplay = false;
   if (thumb) video.poster = thumb;
   video.src = buildUrl();

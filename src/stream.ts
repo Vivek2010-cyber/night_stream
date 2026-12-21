@@ -68,7 +68,9 @@ function copyHeaders(upstream: globalThis.Response, res: Response, filename?: st
     if (value) res.setHeader(header, value);
   }
   if (!upstream.headers.get('accept-ranges')) res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Cache-Control', 'private, max-age=3600');
+  // Files behind an fs_id are effectively immutable, so a rewatch (or a seek
+  // after a reload) can come from the browser cache instead of TeraBox.
+  res.setHeader('Cache-Control', 'private, max-age=86400');
 
   const upstreamDisposition = upstream.headers.get('content-disposition');
   if (upstreamDisposition) {
@@ -200,7 +202,7 @@ export async function streamThumb(res: Response, url: string): Promise<void> {
       res.status(404).end();
       return;
     }
-    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.setHeader('Cache-Control', 'private, max-age=604800');
     res.sendFile(file);
     return;
   }
@@ -255,7 +257,9 @@ export async function streamThumb(res: Response, url: string): Promise<void> {
   res.setHeader('Content-Type', contentType);
   const length = upstream.headers.get('content-length');
   if (length) res.setHeader('Content-Length', length);
-  res.setHeader('Cache-Control', 'private, max-age=86400');
+  // Signed URL is the credential, so a shared cache may keep the poster for a
+  // week: re-opening a folder then paints instantly.
+  res.setHeader('Cache-Control', 'public, max-age=604800');
   hardenProxiedResponse(res, contentType);
   pipeBody(upstream.body, res);
 }
@@ -315,6 +319,96 @@ export async function streamHlsAsset(req: Request, res: Response, url: string): 
     return;
   }
   pipeBody(upstream.body, res);
+}
+
+export interface StreamProbe {
+  status: number;
+  contentType: string;
+  contentRange: string | null;
+  acceptRanges: string | null;
+  headerMs: number;
+  bytes: number;
+  totalMs: number;
+  mbps: number;
+  host: string;
+}
+
+/**
+ * Measures how fast this server can pull bytes from a CDN link: time to first
+ * byte and throughput over a bounded ranged read. Used by /api/diag/stream to
+ * tell a slow TeraBox link apart from a slow browser connection.
+ */
+export async function probeMedia(
+  url: string,
+  maxBytes = 4 * 1024 * 1024,
+  maxMs = 8000,
+): Promise<StreamProbe> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), maxMs + UPSTREAM_HEADER_TIMEOUT_MS);
+  const started = Date.now();
+
+  try {
+    const upstream = await fetch(url, {
+      headers: mediaHeaders(url, { range: `bytes=0-${maxBytes - 1}` }),
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    const headerMs = Date.now() - started;
+    const host = (() => {
+      try {
+        return new URL(upstream.url).hostname;
+      } catch {
+        return '';
+      }
+    })();
+
+    if (!upstream.ok && upstream.status !== 206) {
+      await upstream.body?.cancel().catch(() => {});
+      return {
+        status: upstream.status,
+        contentType: upstream.headers.get('content-type') ?? '',
+        contentRange: null,
+        acceptRanges: upstream.headers.get('accept-ranges'),
+        headerMs,
+        bytes: 0,
+        totalMs: headerMs,
+        mbps: 0,
+        host,
+      };
+    }
+
+    let bytes = 0;
+    const body = upstream.body;
+    if (body) {
+      const reader = body.getReader();
+      const deadline = started + maxMs;
+      try {
+        while (bytes < maxBytes && Date.now() < deadline) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+        }
+      } finally {
+        reader.cancel().catch(() => {});
+      }
+    }
+
+    const totalMs = Date.now() - started;
+    const seconds = Math.max(0.001, (totalMs - headerMs) / 1000);
+    return {
+      status: upstream.status,
+      contentType: upstream.headers.get('content-type') ?? '',
+      contentRange: upstream.headers.get('content-range'),
+      acceptRanges: upstream.headers.get('accept-ranges'),
+      headerMs,
+      bytes,
+      totalMs,
+      mbps: Number((bytes / 1024 / 1024 / seconds).toFixed(2)),
+      host,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Rewrites a remote HLS playlist so every segment/key flows through /api/hls/seg. */

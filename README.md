@@ -75,6 +75,7 @@ npm start                        # http://localhost:3000
 | `MEDIA_HOSTS` | no | TeraBox domains | Comma-separated allowlist of hostnames the media proxy may fetch from. Extend it only if TeraBox starts serving from a new CDN domain. |
 | `TERABOX_STREAM_UA` | no | Chrome UA | User-Agent used for CDN requests. |
 | `HLS_QUALITY` | no | `720` | Default transcode quality (`240`–`1080`). |
+| `PREFETCH_DLINKS` | no | `6` | Resolve download links for the first N playable items in each folder listing, so pressing play is instant instead of waiting on a TeraBox API round trip. `0` disables. |
 | `INSECURE_COOKIES` | no | off | Set to `1` only for plain-HTTP LAN use. |
 | `MOCK` | no | off | `1` = local demo library. Refused when `NODE_ENV=production`. |
 
@@ -120,6 +121,7 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 | `GET` | `/api/library?dir=/Movies` | Folder listing + breadcrumbs |
 | `GET` | `/api/search?q=term` | Recursive name search |
 | `GET` | `/api/status` | Provider, root, quota/login info |
+| `GET` | `/api/diag/stream?fsid=…` | Speed test: link-resolve time + link TTFB + CDN throughput (MB/s) for one file |
 | `GET` | `/api/upload/info` | Upload availability + per-file limit |
 | `POST` | `/api/upload` | Upload one file (`multipart/form-data`: `file`, optional `uploader`) |
 | `GET` | `/api/stream/:fsid` | Range-aware media proxy (`?dl=1&name=…` to download) |

@@ -425,6 +425,16 @@ export class TeraBoxProvider implements Provider {
     this.dlinkCache.delete(fsid);
   }
 
+  /** Warm the link cache for a file the user is likely to play next. */
+  async prefetchDlink(fsid: string): Promise<void> {
+    if (this.dlinkCache.get(fsid)) return;
+    try {
+      await this.dlink(fsid);
+    } catch {
+      /* prefetching is best effort and must never surface an error */
+    }
+  }
+
   /**
    * Raw /api/streaming call. The upstream library assumes JSON, but TeraBox returns
    * a plain M3U8 playlist for qualities the account can actually stream.
