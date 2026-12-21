@@ -53,12 +53,43 @@ if (args.includes('--all')) {
 } else if (fsid) {
   targets = [{ id: fsid, name: flagValue('--name') || `file-${fsid}` }];
 } else {
-  console.error('Usage: npm run mirror -- --all [--dir /Movies] | --fsid <id> [--name <file>]');
+  console.error(
+    'Usage: npm run mirror -- --all [--dir /Movies] [--min-size <MB>] [--max-size <MB>] [--dry-run]\n' +
+      '       npm run mirror -- --fsid <id> [--name <file>]',
+  );
   process.exit(1);
+}
+
+// --min-size / --max-size filter the scanned library by file size (in MB).
+// Explicit --fsid targets are never filtered.
+if (!fsid) {
+  const minSizeMB = Math.max(0, Number(flagValue('--min-size') ?? 0) || 0);
+  const maxSizeMB = Math.max(0, Number(flagValue('--max-size') ?? 0) || 0);
+  if (minSizeMB || maxSizeMB) {
+    const before = targets.length;
+    targets = targets.filter((item) => {
+      const mb = (item.size ?? 0) / 1024 ** 2;
+      if (minSizeMB && mb < minSizeMB) return false;
+      if (maxSizeMB && mb > maxSizeMB) return false;
+      return true;
+    });
+    const skipped = before - targets.length;
+    const range = [
+      minSizeMB ? `>= ${minSizeMB} MB` : '',
+      maxSizeMB ? `<= ${maxSizeMB} MB` : '',
+    ].filter(Boolean).join(' and ');
+    console.log(`Size filter ${range}: ${targets.length} selected, ${skipped} skipped.`);
+  }
 }
 
 if (!targets.length) {
   console.log('Nothing to mirror.');
+  process.exit(0);
+}
+
+if (args.includes('--dry-run')) {
+  console.log(`Would mirror ${targets.length} file(s) to ${cfg.storage.bucket} (${cfg.storage.endpoint}):`);
+  for (const item of targets) console.log(`  ${fmt(item.size ?? 0).padStart(9)}  ${item.name}  (${item.id})`);
   process.exit(0);
 }
 
