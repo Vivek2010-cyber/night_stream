@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: night-stream
+    name: stream
     runtime: docker
     plan: free
     healthCheckPath: /healthz

@@ -99,6 +99,18 @@ export function clearSession(req: Request, res: Response): void {
   const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
   if (token) {
     const exp = Number(token.split('.')[1]);
+    // Bound the revocation list even if someone loops login/logout.
+    if (revoked.size >= 50_000) {
+      const now = Date.now();
+      for (const [key, until] of revoked) {
+        if (until <= now) revoked.delete(key);
+        if (revoked.size < 50_000) break;
+      }
+      if (revoked.size >= 50_000) {
+        const oldest = revoked.keys().next().value;
+        if (oldest !== undefined) revoked.delete(oldest);
+      }
+    }
     revoked.set(
       tokenFingerprint(token),
       Number.isFinite(exp) && exp > Date.now() ? exp : Date.now() + SESSION_TTL_MS,
@@ -162,6 +174,13 @@ export function noteLoginAttempt(req: Request, success: boolean): void {
 
   const entry = attempts.get(key);
   if (!entry || entry.resetAt <= now) {
+    // Cap memory use when many distinct client addresses fail login.
+    if (attempts.size >= 50_000) {
+      for (const [k, v] of attempts) {
+        if (v.resetAt <= now) attempts.delete(k);
+      }
+      if (attempts.size >= 50_000) attempts.clear();
+    }
     attempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
   } else {
     entry.count += 1;

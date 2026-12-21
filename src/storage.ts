@@ -86,10 +86,6 @@ export function storageConfigState(): Record<string, unknown> {
       S3_KEY_ID: Boolean(cfg.storage.keyId),
       S3_APP_KEY: Boolean(cfg.storage.appKey),
     },
-    region: cfg.storage.region || null,
-    bucket: cfg.storage.bucket || null,
-    endpoint: cfg.storage.endpoint || null,
-    prefix: cfg.storage.prefix,
   };
 }
 
@@ -102,12 +98,11 @@ export async function checkStorage(): Promise<Record<string, unknown>> {
     );
     return { ok: true, objectsUnderPrefix: res.KeyCount ?? 0 };
   } catch (error) {
-    return {
-      ok: false,
-      status: httpStatus(error) || undefined,
-      code: (error as any)?.name,
-      error: error instanceof Error ? error.message : String(error),
-    };
+    // Keep provider/bucket details in server logs only; the HTTP response gets a status/code.
+    const status = httpStatus(error) || undefined;
+    const code = (error as any)?.name;
+    console.warn('[storage] bucket check failed', { status, code });
+    return { ok: false, status, code };
   }
 }
 
@@ -214,12 +209,45 @@ export async function getUploadState(fsid: string): Promise<UploadState | null> 
     const res = await s3().send(new GetObjectCommand({ Bucket: bucket(), Key: stateKey(fsid) }));
     const text = await res.Body!.transformToString();
     const parsed = JSON.parse(text) as UploadState;
-    if (!parsed || typeof parsed.uploadId !== 'string' || !Array.isArray(parsed.parts)) return null;
+    if (!isValidUploadState(parsed, fsid)) return null;
     return parsed;
   } catch (error) {
     if (isNotFound(error)) return null;
     throw error;
   }
+}
+
+/** Stored state is data from the bucket; validate it before trusting numbers/ids. */
+function isValidUploadState(value: unknown, fsid: string): value is UploadState {
+  if (!value || typeof value !== 'object') return false;
+  const state = value as Partial<UploadState>;
+  if (typeof state.uploadId !== 'string' || !state.uploadId || state.uploadId.length > 1024) return false;
+  if (typeof state.key !== 'string' || state.key.length > 1024) return false;
+  if (state.key !== objectKey(fsid)) return false;
+  if (typeof state.size !== 'number' || !Number.isSafeInteger(state.size) || state.size <= 0) return false;
+  if (
+    typeof state.partSize !== 'number' ||
+    !Number.isSafeInteger(state.partSize) ||
+    state.partSize <= 0 ||
+    state.partSize > 64 * 1024 * 1024
+  ) {
+    return false;
+  }
+  if (state.contentType !== undefined && (typeof state.contentType !== 'string' || state.contentType.length > 200)) {
+    return false;
+  }
+  if (!Array.isArray(state.parts) || state.parts.length > 100_000) return false;
+  return state.parts.every(
+    (part) =>
+      part &&
+      typeof part === 'object' &&
+      Number.isSafeInteger(part.PartNumber) &&
+      part.PartNumber >= 1 &&
+      part.PartNumber <= 100_000 &&
+      typeof part.ETag === 'string' &&
+      part.ETag.length > 0 &&
+      part.ETag.length <= 200,
+  );
 }
 
 export async function putUploadState(fsid: string, state: UploadState): Promise<void> {

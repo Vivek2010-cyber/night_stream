@@ -29,7 +29,7 @@ const name = args[1];
 const type = option('--type');
 const hoursRaw = option('--hours');
 
-if (!fsid || !/^\d+$/.test(fsid)) {
+if (!fsid || !/^\d{1,20}$/.test(fsid)) {
   console.error('Usage: npm run upload-url -- <fsid> [file name] [--type <mime>] [--hours <n>]');
   process.exit(1);
 }

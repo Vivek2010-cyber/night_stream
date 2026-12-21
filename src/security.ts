@@ -26,7 +26,9 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
       "form-action 'self'",
       "script-src 'self'",
       "style-src 'self'",
-      "img-src 'self' data: blob:",
+      // Cached media is served with a 302 to the bucket origin; images use the
+      // same redirect, so both directives must include that origin.
+      `img-src 'self' data: blob:${STORAGE_ORIGIN ? ` ${STORAGE_ORIGIN}` : ''}`,
       `media-src 'self' blob:${STORAGE_ORIGIN ? ` ${STORAGE_ORIGIN}` : ''}`,
       "font-src 'self'",
       "connect-src 'self'",
@@ -109,9 +111,17 @@ export function isAllowedMediaUrl(value: string): boolean {
   } catch {
     return false;
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  // Never send the TeraBox session cookie or fetch over plaintext HTTP.
+  if (url.protocol !== 'https:') return false;
+  if (url.username || url.password) return false;
+  if (url.port && url.port !== '443') return false;
   const host = url.hostname.toLowerCase();
   return MEDIA_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+
+/** TeraBox fs_ids are numeric and bounded in length. */
+export function isValidFsid(fsid: string): boolean {
+  return /^\d{1,20}$/.test(fsid);
 }
 
 /** Strip session cookies and signed-URL tokens before logging an error. */
@@ -119,7 +129,10 @@ export function redact(text: string): string {
   return text
     .replace(/(ndus=)[^;\s"']+/gi, '$1[redacted]')
     .replace(/([?&](?:sign|token|dkey|auth|key|t)=)[^&\s"']+/gi, '$1[redacted]')
-    .replace(/(cookie:\s*)[^\n"']+/gi, '$1[redacted]');
+    .replace(/([?&]x-amz-(?:signature|credential|security-token)=)[^&\s"']+/gi, '$1[redacted]')
+    .replace(/(cookie:\s*)[^\n"']+/gi, '$1[redacted]')
+    .replace(/(set-cookie:\s*)[^\n"']+/gi, '$1[redacted]')
+    .replace(/(authorization:\s*)[^\n"']+/gi, '$1[redacted]');
 }
 
 /** In-memory per-IP limiter for cheap endpoints (metadata, not media segments). */
@@ -151,6 +164,9 @@ export class RateLimiter {
     const now = Date.now();
     const bucket = this.buckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
+      if (!bucket && this.buckets.size >= 20_000) this.prune();
+      // Bound memory even if a proxy passes through many distinct client IPs.
+      if (!bucket && this.buckets.size >= 50_000) this.buckets.clear();
       this.buckets.set(key, { count: 1, resetAt: now + this.windowMs });
       return 0;
     }

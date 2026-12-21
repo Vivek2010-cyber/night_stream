@@ -62,6 +62,59 @@ export function mediaHeaders(url: string, extra: Record<string, string> = {}): R
   return headers;
 }
 
+const MAX_MEDIA_REDIRECTS = 5;
+
+/**
+ * Fetch a media/thumbnail/HLS URL while validating every redirect hop against
+ * the TeraBox host allowlist. Node's automatic redirect following would contact
+ * the redirect target before we could check it (SSRF via an open redirect on an
+ * allowlisted host), and could forward the ndus cookie to a foreign host.
+ */
+export async function fetchMedia(
+  url: string,
+  opts: {
+    method?: string;
+    headers?: Record<string, string> | ((url: string) => Record<string, string>);
+    signal?: AbortSignal;
+  } = {},
+): Promise<globalThis.Response> {
+  let current = url;
+  let method = (opts.method ?? 'GET').toUpperCase();
+
+  for (let hop = 0; hop <= MAX_MEDIA_REDIRECTS; hop += 1) {
+    if (!isAllowedMediaUrl(current)) throw new Error('Blocked media host');
+    const headers =
+      typeof opts.headers === 'function'
+        ? opts.headers(current)
+        : (opts.headers ?? mediaHeaders(current));
+    const res = await fetch(current, {
+      method,
+      headers,
+      redirect: 'manual',
+      signal: opts.signal,
+    });
+
+    if (![301, 302, 303, 307, 308].includes(res.status)) return res;
+
+    const location = res.headers.get('location');
+    await res.body?.cancel().catch(() => {});
+    if (!location) throw new Error('Media redirect had no location');
+    let next: string;
+    try {
+      next = new URL(location, current).toString();
+    } catch {
+      throw new Error('Media redirect had an invalid location');
+    }
+    if (!isAllowedMediaUrl(next)) throw new Error('Media redirected to an unexpected host');
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+      method = 'GET';
+    }
+    current = next;
+  }
+
+  throw new Error('Too many media redirects');
+}
+
 function copyHeaders(upstream: globalThis.Response, res: Response, filename?: string): void {
   for (const header of PASS_THROUGH_HEADERS) {
     const value = upstream.headers.get(header);
@@ -74,7 +127,10 @@ function copyHeaders(upstream: globalThis.Response, res: Response, filename?: st
 
   const upstreamDisposition = upstream.headers.get('content-disposition');
   if (upstreamDisposition) {
-    res.setHeader('Content-Disposition', upstreamDisposition);
+    res.setHeader(
+      'Content-Disposition',
+      upstreamDisposition.replace(/[\r\n]/g, '').slice(0, 300),
+    );
   } else if (filename) {
     const safe = filename.replace(/[\r\n"]/g, '').slice(0, 180);
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`);
@@ -137,15 +193,14 @@ export async function streamMedia(req: Request, res: Response, provider: Provide
 
     const controller = new AbortController();
     currentAbort = controller;
-    const headers = mediaHeaders(url, range ? { range } : {});
+    const extra: Record<string, string> = range ? { range } : {};
 
     let upstream: globalThis.Response;
     const headerTimer = setTimeout(() => controller.abort(), UPSTREAM_HEADER_TIMEOUT_MS);
     try {
-      upstream = await fetch(url, {
+      upstream = await fetchMedia(url, {
         method: isHead ? 'HEAD' : 'GET',
-        headers,
-        redirect: 'follow',
+        headers: (hopUrl) => mediaHeaders(hopUrl, extra),
         signal: controller.signal,
       });
     } catch (error) {
@@ -196,13 +251,14 @@ export async function streamMedia(req: Request, res: Response, provider: Provide
 
 /** Streams a thumbnail from TeraBox (or a local fixture in mock mode). */
 export async function streamThumb(res: Response, url: string): Promise<void> {
-  if (url.startsWith('/mock-file/')) {
+  if (cfg.mock && url.startsWith('/mock-file/')) {
     const file = path.join(fixtureRoot, path.basename(url));
     if (!fs.existsSync(file)) {
       res.status(404).end();
       return;
     }
     res.setHeader('Cache-Control', 'private, max-age=604800');
+    res.setHeader('Content-Security-Policy', 'sandbox');
     res.sendFile(file);
     return;
   }
@@ -223,9 +279,8 @@ export async function streamThumb(res: Response, url: string): Promise<void> {
 
   let upstream: globalThis.Response;
   try {
-    upstream = await fetch(url, {
-      headers: mediaHeaders(url),
-      redirect: 'follow',
+    upstream = await fetchMedia(url, {
+      headers: (hopUrl) => mediaHeaders(hopUrl),
       signal: abort.signal,
     });
   } catch (error) {
@@ -257,9 +312,9 @@ export async function streamThumb(res: Response, url: string): Promise<void> {
   res.setHeader('Content-Type', contentType);
   const length = upstream.headers.get('content-length');
   if (length) res.setHeader('Content-Length', length);
-  // Signed URL is the credential, so a shared cache may keep the poster for a
-  // week: re-opening a folder then paints instantly.
-  res.setHeader('Cache-Control', 'public, max-age=604800');
+  // Signed URLs are the credential for posters; keep them in the browser cache,
+  // not in shared proxy caches.
+  res.setHeader('Cache-Control', 'private, max-age=604800');
   hardenProxiedResponse(res, contentType);
   pipeBody(upstream.body, res);
 }
@@ -282,10 +337,10 @@ export async function streamHlsAsset(req: Request, res: Response, url: string): 
 
   let upstream: globalThis.Response;
   try {
-    upstream = await fetch(url, {
+    upstream = await fetchMedia(url, {
       method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-      headers: mediaHeaders(url, req.headers.range ? { range: req.headers.range } : {}),
-      redirect: 'follow',
+      headers: (hopUrl) =>
+        mediaHeaders(hopUrl, req.headers.range ? { range: req.headers.range } : {}),
       signal: abort.signal,
     });
   } catch (error) {
@@ -348,9 +403,8 @@ export async function probeMedia(
   const started = Date.now();
 
   try {
-    const upstream = await fetch(url, {
-      headers: mediaHeaders(url, { range: `bytes=0-${maxBytes - 1}` }),
-      redirect: 'follow',
+    const upstream = await fetchMedia(url, {
+      headers: (hopUrl) => mediaHeaders(hopUrl, { range: `bytes=0-${maxBytes - 1}` }),
       signal: controller.signal,
     });
     const headerMs = Date.now() - started;
@@ -420,7 +474,7 @@ export function rewritePlaylist(playlist: string, baseUrl = 'https://www.terabox
     } catch {
       return value;
     }
-    if (!/^https?:\/\//i.test(absolute)) return value;
+    if (!isAllowedMediaUrl(absolute)) return value;
     return signSegment(absolute);
   };
 

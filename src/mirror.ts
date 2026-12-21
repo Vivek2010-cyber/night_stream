@@ -2,14 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from './config.js';
 import type { Provider } from './provider.js';
-import { isAllowedMediaUrl } from './security.js';
-import { mediaHeaders } from './stream.js';
+import { isAllowedMediaUrl, redact } from './security.js';
+import { fetchMedia, mediaHeaders } from './stream.js';
 import * as storage from './storage.js';
 
 /** 8 MB parts: small enough to buffer in RAM and retry, big enough to be efficient. */
 const PART_SIZE = 8 * 1024 * 1024;
 const MAX_PART_ATTEMPTS = 3;
 const HEADER_TIMEOUT_MS = 30_000;
+/** Parallel background copies are capped so a burst of plays cannot exhaust RAM/bandwidth. */
+export const MAX_CONCURRENT_COPIES = 2;
+const JOB_RETENTION_MS = 60 * 60 * 1000;
+const MAX_FINISHED_JOBS = 200;
 
 const MIME_BY_EXT: Record<string, string> = {
   mp4: 'video/mp4',
@@ -98,13 +102,17 @@ interface SourceInfo {
 
 /** Learn the file size and a sensible Content-Type before uploading. */
 async function probeSource(provider: Provider, fsid: string, name?: string): Promise<SourceInfo> {
-  const fromName = mimeFor(name);
-
   if (provider.localFile) {
     const file = provider.localFile(fsid);
     if (!file) throw new Error('File not found');
     const stat = await fs.promises.stat(file);
-    return { size: stat.size, contentType: fromName ?? mimeFor(path.basename(file)) ?? 'application/octet-stream' };
+    return {
+      size: stat.size,
+      contentType:
+        safeStoredContentType(mimeFor(name)) ??
+        safeStoredContentType(mimeFor(path.basename(file))) ??
+        'application/octet-stream',
+    };
   }
 
   const url = await provider.dlink(fsid);
@@ -113,9 +121,8 @@ async function probeSource(provider: Provider, fsid: string, name?: string): Pro
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HEADER_TIMEOUT_MS);
   try {
-    const res = await fetch(url, {
-      headers: mediaHeaders(url, { range: 'bytes=0-0' }),
-      redirect: 'follow',
+    const res = await fetchMedia(url, {
+      headers: (hopUrl) => mediaHeaders(hopUrl, { range: 'bytes=0-0' }),
       signal: controller.signal,
     });
     await res.body?.cancel().catch(() => {});
@@ -131,13 +138,26 @@ async function probeSource(provider: Provider, fsid: string, name?: string): Pro
 
     const upstreamType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     const contentType =
-      fromName ??
-      (upstreamType && upstreamType !== 'application/octet-stream' ? upstreamType : undefined) ??
+      safeStoredContentType(mimeFor(name)) ??
+      safeStoredContentType(upstreamType) ??
       'application/octet-stream';
     return { size, contentType };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Only store media content types in the bucket. Anything else (HTML, SVG,
+ * PDF, unknown upstream types) is cached as octet-stream so a presigned URL
+ * can never render an executable document on the storage origin.
+ */
+function safeStoredContentType(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const type = value.split(';')[0].trim().toLowerCase();
+  if (/^(video|audio)\/[\w.+-]+$/.test(type)) return type;
+  if (/^image\/(png|jpe?g|gif|webp|bmp|avif|heic)$/.test(type)) return type;
+  return undefined;
 }
 
 /** Download one byte range, retrying with a fresh link on failure. */
@@ -180,9 +200,8 @@ async function downloadRange(
 
       let res: globalThis.Response;
       try {
-        res = await fetch(url, {
-          headers: mediaHeaders(url, { range: `bytes=${start}-${end}` }),
-          redirect: 'follow',
+        res = await fetchMedia(url, {
+          headers: (hopUrl) => mediaHeaders(hopUrl, { range: `bytes=${start}-${end}` }),
           signal: controller.signal,
         });
       } finally {
@@ -306,9 +325,28 @@ async function runCopy(provider: Provider, fsid: string, name: string | undefine
     }
   } catch (error) {
     job.status = 'error';
-    job.error = error instanceof Error ? error.message : 'Copy failed';
+    job.error = redact(error instanceof Error ? error.message : 'Copy failed').slice(0, 300);
     job.updatedAt = Date.now();
   }
+}
+
+function pruneJobs(): void {
+  const now = Date.now();
+  for (const [fsid, job] of jobs) {
+    if (!pending.has(fsid) && now - job.updatedAt > JOB_RETENTION_MS) jobs.delete(fsid);
+  }
+  if (jobs.size <= MAX_FINISHED_JOBS) return;
+  const finished = [...jobs.entries()]
+    .filter(([fsid, job]) => !pending.has(fsid) && job.status !== 'copying')
+    .sort((a, b) => a[1].updatedAt - b[1].updatedAt);
+  for (const [fsid] of finished.slice(0, jobs.size - MAX_FINISHED_JOBS)) jobs.delete(fsid);
+}
+
+/** Whether startCopy would actually begin a new job (already pending, or under the cap). */
+export function canStartCopy(fsid: string): boolean {
+  if (!storage.storageEnabled) return false;
+  if (pending.has(fsid)) return true;
+  return pending.size < MAX_CONCURRENT_COPIES;
 }
 
 /** Start (or resume) copying a file into the fast cache. Returns immediately. */
@@ -316,6 +354,8 @@ export function startCopy(provider: Provider, fsid: string, name?: string): Cach
   if (!storage.storageEnabled) return null;
   const existing = jobs.get(fsid);
   if (pending.has(fsid) && existing) return toStatus(existing);
+  if (pending.size >= MAX_CONCURRENT_COPIES) return existing ? toStatus(existing) : null;
+  pruneJobs();
 
   if (existing && existing.status === 'done' && existing.bytes === existing.total) {
     return toStatus(existing);

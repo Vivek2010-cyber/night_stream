@@ -27,6 +27,7 @@ import {
 import {
   csrfGuard,
   isAllowedMediaUrl,
+  isValidFsid,
   limitRequests,
   RateLimiter,
   redact,
@@ -34,7 +35,7 @@ import {
 } from './security.js';
 import { probeMedia, rewritePlaylist, streamHlsAsset, streamMedia, streamThumb } from './stream.js';
 import * as storage from './storage.js';
-import { getStatus, removeCached, startCopy } from './mirror.js';
+import { canStartCopy, getStatus, removeCached, startCopy } from './mirror.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
@@ -79,6 +80,23 @@ app.use(
   }),
 );
 
+// Diagnostics make upstream/storage requests; keep them expensive to abuse.
+const diagLimiter = new RateLimiter(10, 60_000);
+app.use(limitRequests(diagLimiter, (req) => req.path.startsWith('/api/diag')));
+
+// Cache start/delete changes bucket state; polling with GET is unaffected.
+const cacheMutationLimiter = new RateLimiter(20, 60_000);
+app.use(
+  limitRequests(
+    cacheMutationLimiter,
+    (req) => req.path.startsWith('/api/cache/') && !['GET', 'HEAD'].includes(req.method),
+  ),
+);
+
+// Uploads hash and forward large files; cap how often one client can start one.
+const uploadLimiter = new RateLimiter(30, 10 * 60_000);
+app.use(limitRequests(uploadLimiter, (req) => req.method === 'POST' && req.path === '/api/upload'));
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: uploadTmpDir,
@@ -92,7 +110,7 @@ const upload = multer({
 
 // ---------------------------------------------------------------- public bits
 app.get('/healthz', (_req, res) => {
-  res.json({ ok: true, mock: cfg.mock });
+  res.json({ ok: true });
 });
 
 app.get('/login', (req, res) => {
@@ -196,6 +214,9 @@ function isStreamable(fsid: string): boolean {
 
 function resolveDir(input: unknown): string {
   const raw = typeof input === 'string' && input.trim() ? input.trim() : libraryRoot();
+  if (raw.length > 1024 || /[\u0000-\u001f\u007f]/.test(raw)) {
+    throw new HttpError(400, 'Invalid directory path');
+  }
   // Treat backslashes as separators too: some remote APIs normalise them.
   const collapsed = `/${raw}`.replace(/[\\/]+/g, '/');
   const dir = normalizeDir(collapsed);
@@ -353,7 +374,7 @@ app.get('/api/status', async (_req, res) => {
 /** Speed test: resolve the link and pull a few MB from TeraBox right now. */
 app.get('/api/diag/stream', async (req, res) => {
   const fsid = String(req.query.fsid ?? '');
-  if (!/^\d+$/.test(fsid)) throw new HttpError(400, 'fsid must be a numeric TeraBox file id');
+  if (!isValidFsid(fsid)) throw new HttpError(400, 'fsid must be a numeric TeraBox file id');
   if (!isStreamable(fsid)) throw new HttpError(404, 'File not found');
   if (provider.localFile) throw new HttpError(400, 'Diagnostics need a real TeraBox account');
 
@@ -369,7 +390,7 @@ app.get('/api/diag/stream', async (req, res) => {
 // ---------------------------------------------------------------- fast cache
 function cacheFsid(req: Request): string {
   const fsid = String(req.params.fsid ?? '');
-  if (!/^\d+$/.test(fsid)) throw new HttpError(400, 'Invalid file id');
+  if (!isValidFsid(fsid)) throw new HttpError(400, 'Invalid file id');
   if (!isStreamable(fsid)) throw new HttpError(404, 'File not found');
   return fsid;
 }
@@ -389,6 +410,7 @@ app.get('/api/cache/:fsid', async (req, res) => {
 app.post('/api/cache/:fsid', async (req, res) => {
   const fsid = cacheFsid(req);
   if (!storage.storageEnabled) throw new HttpError(501, 'Fast cache is not configured (set the S3_* variables)');
+  if (!canStartCopy(fsid)) throw new HttpError(429, 'Too many copies are running. Try again when one finishes.');
   const name = typeof req.body?.name === 'string' ? req.body.name.slice(0, 200) : undefined;
   startCopy(provider, fsid, name);
   res.status(202).json(await getStatus(provider, fsid));
@@ -490,7 +512,7 @@ async function serveMedia(req: Request, res: Response, fsid: string): Promise<vo
       return;
     }
     // First play: copy in the background so the next play is instant.
-    if (cfg.autoCache && req.method === 'GET' && req.query.dl !== '1') {
+    if (cfg.autoCache && req.method === 'GET' && req.query.dl !== '1' && canStartCopy(fsid)) {
       const name = typeof req.query.name === 'string' ? req.query.name : undefined;
       startCopy(provider, fsid, name);
     }
@@ -500,7 +522,7 @@ async function serveMedia(req: Request, res: Response, fsid: string): Promise<vo
 
 app.get('/api/stream/:fsid', async (req, res) => {
   const fsid = String(req.params.fsid ?? '');
-  if (!/^\d+$/.test(fsid)) {
+  if (!isValidFsid(fsid)) {
     res.status(400).json({ error: 'Invalid file id' });
     return;
   }
@@ -513,7 +535,7 @@ app.get('/api/stream/:fsid', async (req, res) => {
 
 app.head('/api/stream/:fsid', async (req, res) => {
   const fsid = String(req.params.fsid ?? '');
-  if (!/^\d+$/.test(fsid)) {
+  if (!isValidFsid(fsid)) {
     res.status(400).end();
     return;
   }
@@ -531,6 +553,7 @@ app.get('/api/hls', async (req, res) => {
   try {
     const playlist = await provider.hls(remotePath, quality);
     res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+    res.setHeader('Content-Security-Policy', 'sandbox');
     res.setHeader('Cache-Control', 'no-store');
     res.send(rewritePlaylist(playlist));
   } catch (error) {
@@ -595,7 +618,7 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     res.end();
     return;
   }
-  res.status(status).json({ error: redact(message) });
+  res.status(status).json({ error: redact(message).slice(0, 500) });
 });
 
 const server = app.listen(cfg.port, cfg.host, () => {

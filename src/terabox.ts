@@ -4,6 +4,7 @@ import TeraBoxApp from 'terabox-api';
 import CRC32 from 'crc-32';
 import { cfg } from './config.js';
 import { SingleFlight, TtlCache } from './cache.js';
+import { isAllowedMediaUrl } from './security.js';
 import type { AccountInfo, Kind, MediaItem, Provider, UploadResult } from './provider.js';
 
 const VIDEO_EXT = new Set([
@@ -448,8 +449,15 @@ export class TeraBoxProvider implements Provider {
         Cookie: String(this.app.params.cookie ?? ''),
       },
       body: new URLSearchParams({ path: remotePath, type, vip: '2' }),
+      // Never follow a redirect with the account cookie attached.
+      redirect: 'manual',
       signal: AbortSignal.timeout(this.app.TERABOX_TIMEOUT || 30_000),
     });
+
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error('TeraBox streaming request returned an unexpected redirect');
+    }
 
     const text = await res.text();
     if (!res.ok) throw new Error(`TeraBox streaming request failed (HTTP ${res.status})`);
@@ -533,7 +541,21 @@ export class TeraBoxProvider implements Provider {
   private async refreshUploadHost(): Promise<void> {
     try {
       const res = await withRetry('upload host', () => this.app.getUploadHost(), 2);
-      if (res?.host) this.app.params.uhost = `https://${res.host}`;
+      const host = typeof res?.host === 'string' ? res.host.trim().toLowerCase() : '';
+      // The upload host is used for authenticated chunk uploads; only accept a
+      // TeraBox-hosted origin, never an arbitrary address from the response.
+      if (host) {
+        try {
+          const origin = new URL(`https://${host}`).origin;
+          if (isAllowedMediaUrl(`${origin}/`)) {
+            this.app.params.uhost = origin;
+          } else {
+            console.warn('[terabox] ignoring upload host outside the TeraBox allowlist');
+          }
+        } catch {
+          console.warn('[terabox] ignoring malformed upload host');
+        }
+      }
     } catch (error) {
       console.warn('[terabox] could not refresh upload host:', (error as Error)?.message ?? error);
     }
