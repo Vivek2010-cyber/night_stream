@@ -174,7 +174,7 @@ How it behaves:
 
   ```bash
   npm run mirror -- --all
-  npm run mirror -- --all --min-size 50          # only files of 50 MB or more
+  npm run mirror -- --all --min-size 120         # only files of 120 MB or more
   npm run mirror -- --all --dry-run              # show what would be copied
   npm run mirror -- --fsid 400770110314360 --name "movie.mp4"
   ```
