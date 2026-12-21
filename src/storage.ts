@@ -75,6 +75,42 @@ export function isNoSuchUpload(error: unknown): boolean {
   return name === 'NoSuchUpload' || (name === 'NotFound' && httpStatus(error) === 404);
 }
 
+/** Non-secret snapshot of the fast-cache configuration visible to this process. */
+export function storageConfigState(): Record<string, unknown> {
+  return {
+    enabled: storageEnabled,
+    vars: {
+      S3_ENDPOINT: Boolean(cfg.storage.endpoint),
+      S3_REGION: Boolean(cfg.storage.region),
+      S3_BUCKET: Boolean(cfg.storage.bucket),
+      S3_KEY_ID: Boolean(cfg.storage.keyId),
+      S3_APP_KEY: Boolean(cfg.storage.appKey),
+    },
+    region: cfg.storage.region || null,
+    bucket: cfg.storage.bucket || null,
+    endpoint: cfg.storage.endpoint || null,
+    prefix: cfg.storage.prefix,
+  };
+}
+
+/** Try a tiny list request against the bucket to verify credentials and reachability. */
+export async function checkStorage(): Promise<Record<string, unknown>> {
+  if (!storageEnabled) return { ok: false, error: 'Fast cache is not configured' };
+  try {
+    const res = await s3().send(
+      new ListObjectsV2Command({ Bucket: bucket(), Prefix: cfg.storage.prefix, MaxKeys: 5 }),
+    );
+    return { ok: true, objectsUnderPrefix: res.KeyCount ?? 0 };
+  } catch (error) {
+    return {
+      ok: false,
+      status: httpStatus(error) || undefined,
+      code: (error as any)?.name,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 const cachedFlags = new TtlCache<string, boolean>(20_000, 20_000);
 const CACHED_TTL_MS = 10 * 60_000;
 const MISS_TTL_MS = 20_000;

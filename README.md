@@ -136,6 +136,7 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 | `GET` | `/api/thumb?t=…` | Signed thumbnail proxy |
 | `GET` | `/api/hls?p=/path/file.mkv&q=720` | Rewritten HLS playlist for transcoding |
 | `GET` | `/api/hls/seg?t=…` | Signed HLS segment/key proxy |
+| `GET` | `/api/diag/storage` | Fast-cache config presence + bucket access check (no secrets) |
 | `GET` | `/api/cache/:fsid` | Fast-cache status (`none`/`copying`/`paused`/`cached`/`error` + progress) |
 | `POST` | `/api/cache/:fsid` | Start or resume copying a file into the fast cache |
 | `DELETE` | `/api/cache/:fsid` | Remove a cached copy |

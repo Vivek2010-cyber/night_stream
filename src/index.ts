@@ -374,6 +374,13 @@ function cacheFsid(req: Request): string {
   return fsid;
 }
 
+app.get('/api/diag/storage', async (_req, res) => {
+  const config = storage.storageConfigState();
+  const check = await storage.checkStorage();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ...config, check });
+});
+
 app.get('/api/cache/:fsid', async (req, res) => {
   const fsid = cacheFsid(req);
   res.json(await getStatus(provider, fsid));
