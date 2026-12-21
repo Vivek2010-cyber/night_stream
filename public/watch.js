@@ -35,6 +35,7 @@ const els = {
   transcodeBtn: document.getElementById('transcodeBtn'),
   downloadBtn: document.getElementById('downloadBtn'),
   backLink: document.getElementById('backLink'),
+  cacheBar: document.getElementById('cacheBar'),
   toast: document.getElementById('toast'),
 };
 
@@ -165,6 +166,9 @@ function clearProgress() {
 }
 
 function buildUrl(suffix = '') {
+  // Pass the file name so the server can pick the right Content-Type when it
+  // makes a fast cached copy.
+  if (!suffix) return `/api/stream/${encodeURIComponent(fsid)}?name=${encodeURIComponent(name)}`;
   return `/api/stream/${encodeURIComponent(fsid)}${suffix}`;
 }
 
@@ -423,3 +427,92 @@ if (fsid && /^\d+$/.test(fsid)) {
 window.addEventListener('pagehide', () => {
   if (hls) hls.destroy();
 });
+
+// ---------------------------------------------------------------- fast cache
+let cacheTimer = null;
+
+function renderCache(state) {
+  if (!state || state.enabled === false) {
+    els.cacheBar.classList.add('hidden');
+    return;
+  }
+  els.cacheBar.classList.remove('hidden');
+  els.cacheBar.replaceChildren();
+
+  if (state.status === 'cached') {
+    const pill = document.createElement('span');
+    pill.className = 'cache-pill';
+    pill.textContent = '⚡ Fast copy ready — streaming from cache';
+    els.cacheBar.append(pill);
+    return;
+  }
+
+  if (state.status === 'copying') {
+    const label = document.createElement('span');
+    label.className = 'cache-label';
+    const parts = state.total ? ` · ${fmtBytes(state.bytes)} / ${fmtBytes(state.total)}` : '';
+    label.textContent = `Caching for fast playback… ${Math.floor(state.percent || 0)}%${parts}`;
+    const track = document.createElement('div');
+    track.className = 'cache-progress';
+    const fill = document.createElement('span');
+    fill.style.width = `${Math.max(2, state.percent || 0)}%`;
+    track.append(fill);
+    els.cacheBar.append(track, label);
+    return;
+  }
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ghost small';
+  button.textContent =
+    state.status === 'paused'
+      ? '⚡ Resume fast copy'
+      : state.status === 'error'
+        ? '⚡ Retry fast copy'
+        : '⚡ Cache for fast playback';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const res = await fetch(`/api/cache/${encodeURIComponent(fsid)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      renderCache(await res.json());
+      scheduleCachePoll(2000);
+    } catch {
+      button.disabled = false;
+    }
+  });
+  els.cacheBar.append(button);
+
+  const note = document.createElement('span');
+  note.className = state.status === 'error' ? 'cache-err' : 'cache-note';
+  if (state.status === 'paused' && state.total) {
+    note.textContent = `${Math.floor(state.percent || 0)}% already copied — resume where it left off`;
+  } else if (state.status === 'error' && state.error) {
+    note.textContent = state.error;
+  } else {
+    note.textContent = 'One-time copy from TeraBox · plays instantly afterwards';
+  }
+  els.cacheBar.append(note);
+}
+
+function scheduleCachePoll(delay) {
+  clearTimeout(cacheTimer);
+  cacheTimer = setTimeout(refreshCache, delay);
+}
+
+async function refreshCache() {
+  try {
+    const res = await fetch(`/api/cache/${encodeURIComponent(fsid)}`);
+    if (!res.ok) return;
+    const state = await res.json();
+    renderCache(state);
+    if (state.status === 'copying') scheduleCachePoll(3000);
+  } catch {
+    /* status is optional */
+  }
+}
+
+if (fsid && /^\d+$/.test(fsid)) refreshCache();

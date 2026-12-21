@@ -26,6 +26,7 @@ Browser ──► Night_stream (Render) ──► TeraBox API (list / search / d
 - Password-protected UI with signed HttpOnly session cookies and login rate limiting
 - Security headers, strict CSP, same-origin CSRF checks and host-allowlisted media proxying
 - Range-request streaming proxy with automatic download-link refresh
+- **Fast playback cache (optional):** with any S3-compatible bucket (Backblaze B2 free tier, R2, MinIO) files are copied in the background and then streamed straight from the bucket's CDN via short-lived presigned URLs — no TeraBox speed limit on cached files
 - Signed thumbnail / HLS-segment URLs so the server is not an open proxy
 - `MOCK=1` demo mode so you can develop without a TeraBox account
 - Docker image + `render.yaml` blueprint
@@ -76,6 +77,13 @@ npm start                        # http://localhost:3000
 | `TERABOX_STREAM_UA` | no | Chrome UA | User-Agent used for CDN requests. |
 | `HLS_QUALITY` | no | `720` | Default transcode quality (`240`–`1080`). |
 | `PREFETCH_DLINKS` | no | `6` | Resolve download links for the first N playable items in each folder listing, so pressing play is instant instead of waiting on a TeraBox API round trip. `0` disables. |
+| `S3_ENDPOINT` | no | — | Fast cache: S3-compatible endpoint URL (e.g. `https://s3.us-west-004.backblazeb2.com`). |
+| `S3_REGION` | no | `us-east-1` | Fast cache: bucket region (B2: the region in your endpoint, e.g. `us-west-004`). |
+| `S3_BUCKET` | no | — | Fast cache: bucket name. |
+| `S3_KEY_ID` / `S3_APP_KEY` | no | — | Fast cache: S3 application key ID and secret (B2 Application Key). |
+| `S3_PREFIX` | no | `media/` | Fast cache: key prefix inside the bucket. |
+| `AUTO_CACHE` | no | on | `0` disables starting a background copy on first play. |
+| `CACHE_MAX_GB` | no | `8` | Evict oldest cached files once the bucket holds more than this; `0` = no cap. |
 | `INSECURE_COOKIES` | no | off | Set to `1` only for plain-HTTP LAN use. |
 | `MOCK` | no | off | `1` = local demo library. Refused when `NODE_ENV=production`. |
 
@@ -128,7 +136,48 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 | `GET` | `/api/thumb?t=…` | Signed thumbnail proxy |
 | `GET` | `/api/hls?p=/path/file.mkv&q=720` | Rewritten HLS playlist for transcoding |
 | `GET` | `/api/hls/seg?t=…` | Signed HLS segment/key proxy |
+| `GET` | `/api/cache/:fsid` | Fast-cache status (`none`/`copying`/`paused`/`cached`/`error` + progress) |
+| `POST` | `/api/cache/:fsid` | Start or resume copying a file into the fast cache |
+| `DELETE` | `/api/cache/:fsid` | Remove a cached copy |
 | `POST` | `/api/login` / `/api/logout` | Session management |
+
+## Fast playback cache (Backblaze B2 / R2 / MinIO)
+
+TeraBox is free 1 TB storage but its CDN is very slow for large files (often well under 0.1 MB/s). The
+optional fast cache fixes playback without giving up the 1 TB: files are copied once into an
+S3-compatible bucket, then streamed straight from that bucket's CDN at full speed.
+
+1. Create a **private** bucket. On [Backblaze B2](https://www.backblaze.com/sign-up/cloud-storage) the
+   first 10 GB are free and no credit card is required (egress free up to 3× stored data).
+   Copy the bucket's **Endpoint** and **Region** (e.g. `https://s3.us-west-004.backblazeb2.com`, `us-west-004`).
+2. Create an **Application Key** limited to that bucket and note the `keyID` and `applicationKey`.
+3. Set the environment variables:
+
+   ```bash
+   S3_ENDPOINT=https://s3.us-west-004.backblazeb2.com
+   S3_REGION=us-west-004
+   S3_BUCKET=night-stream-cache
+   S3_KEY_ID=...
+   S3_APP_KEY=...
+   ```
+
+How it behaves:
+
+- The first time a file is played, the server starts copying it to the bucket in 8 MB parts (resumable:
+  progress is stored in `<prefix>_state/<fsid>.json` inside the bucket). The watch page shows a progress
+  bar; **Resume fast copy** continues a copy interrupted by a sleep/restart.
+- Once cached, `/api/stream/:fsid` replies `302` to a presigned bucket URL valid for 6 hours. The
+  browser fetches directly from the bucket CDN — no TeraBox, no Render egress. Downloads (`?dl=1`) use
+  the same fast path.
+- The whole existing library can be mirrored from your own machine (resumes if interrupted):
+
+  ```bash
+  npm run mirror -- --all
+  npm run mirror -- --fsid 400770110314360 --name "movie.mp4"
+  ```
+
+- Files uploaded through the site still go to TeraBox; they get cached the first time they are played.
+- `CACHE_MAX_GB` (default 8) evicts the oldest cached files when the bucket grows past the cap.
 
 ## How it works
 

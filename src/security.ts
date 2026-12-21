@@ -3,6 +3,15 @@ import { cfg } from './config.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+// Media may be redirected to a presigned URL on the fast-cache bucket origin.
+const STORAGE_ORIGIN = (() => {
+  try {
+    return cfg.storage.endpoint ? new URL(cfg.storage.endpoint).origin : '';
+  } catch {
+    return '';
+  }
+})();
+
 /** Response headers applied to every route (pages, APIs, proxied media). */
 export function securityHeaders(req: Request, res: Response, next: NextFunction): void {
   // The app ships no inline scripts and no third-party JS, so a strict CSP is
@@ -18,7 +27,7 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
       "script-src 'self'",
       "style-src 'self'",
       "img-src 'self' data: blob:",
-      "media-src 'self' blob:",
+      `media-src 'self' blob:${STORAGE_ORIGIN ? ` ${STORAGE_ORIGIN}` : ''}`,
       "font-src 'self'",
       "connect-src 'self'",
       "worker-src 'self' blob:",

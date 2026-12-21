@@ -14,9 +14,12 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "fixtures": "bash scripts/make-fixtures.sh",
+    "mirror": "npm run build && node scripts/mirror.mjs",
     "mock": "MOCK=1 APP_PASSWORD=dev npm run dev"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1194.0",
+    "@aws-sdk/s3-request-presigner": "^3.1194.0",
     "crc-32": "^1.2.2",
     "dotenv": "^18.0.10",
     "express": "^5.1.0",

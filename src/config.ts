@@ -112,6 +112,9 @@ if (production && flag(process.env.INSECURE_COOKIES)) {
   console.warn('[config] INSECURE_COOKIES is enabled in production; session cookies are sent over plain HTTP.');
 }
 
+const rawCachePrefix = (process.env.S3_PREFIX ?? '').trim().replace(/^\/+/, '');
+const cachePrefix = rawCachePrefix ? (rawCachePrefix.endsWith('/') ? rawCachePrefix : `${rawCachePrefix}/`) : 'media/';
+
 export const cfg = {
   port: Number(process.env.PORT ?? 3000),
   host: process.env.HOST ?? '0.0.0.0',
@@ -141,4 +144,17 @@ export const cfg = {
   // Resolve download links for the first N playable items when a folder is
   // listed, so pressing play does not wait for a TeraBox API round trip.
   prefetchDlinks: Math.min(24, Math.max(0, Number(process.env.PREFETCH_DLINKS ?? 6) || 0)),
+  // S3-compatible fast cache (Backblaze B2, Cloudflare R2, MinIO, ...).
+  storage: {
+    endpoint: (process.env.S3_ENDPOINT ?? '').trim().replace(/\/+$/, ''),
+    region: (process.env.S3_REGION ?? '').trim() || 'us-east-1',
+    bucket: (process.env.S3_BUCKET ?? '').trim(),
+    keyId: (process.env.S3_KEY_ID ?? '').trim(),
+    appKey: (process.env.S3_APP_KEY ?? '').trim(),
+    prefix: cachePrefix,
+  },
+  // Evict oldest cached files when the bucket exceeds this size (0 = no cap).
+  cacheMaxBytes: Math.max(0, Number(process.env.CACHE_MAX_GB ?? 8) || 0) * 1024 ** 3,
+  // Start caching in the background the first time a file is streamed.
+  autoCache: process.env.AUTO_CACHE !== '0',
 } as const;

@@ -26,5 +26,19 @@ services:
         value: dm.1024terabox.com
       - key: TRUST_PROXY
         value: 1
+      # Optional fast playback cache (Backblaze B2 / any S3-compatible bucket).
+      # Leave unset to keep streaming straight from TeraBox.
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_KEY_ID
+        sync: false
+      - key: S3_APP_KEY
+        sync: false
+      - key: CACHE_MAX_GB
+        value: 8
       - key: NODE_ENV
         value: production

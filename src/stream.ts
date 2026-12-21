@@ -45,7 +45,7 @@ function hardenProxiedResponse(res: Response, contentType: string): void {
   }
 }
 
-function mediaHeaders(url: string, extra: Record<string, string> = {}): Record<string, string> {
+export function mediaHeaders(url: string, extra: Record<string, string> = {}): Record<string, string> {
   const headers: Record<string, string> = {
     'user-agent': cfg.streamUA,
     referer: `https://${cfg.teraboxHost}/`,

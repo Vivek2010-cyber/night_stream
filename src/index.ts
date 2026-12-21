@@ -33,6 +33,8 @@ import {
   securityHeaders,
 } from './security.js';
 import { probeMedia, rewritePlaylist, streamHlsAsset, streamMedia, streamThumb } from './stream.js';
+import * as storage from './storage.js';
+import { getStatus, removeCached, startCopy } from './mirror.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
@@ -364,6 +366,35 @@ app.get('/api/diag/stream', async (req, res) => {
   res.json({ fsid, resolveMs, probe });
 });
 
+// ---------------------------------------------------------------- fast cache
+function cacheFsid(req: Request): string {
+  const fsid = String(req.params.fsid ?? '');
+  if (!/^\d+$/.test(fsid)) throw new HttpError(400, 'Invalid file id');
+  if (!isStreamable(fsid)) throw new HttpError(404, 'File not found');
+  return fsid;
+}
+
+app.get('/api/cache/:fsid', async (req, res) => {
+  const fsid = cacheFsid(req);
+  res.json(await getStatus(provider, fsid));
+});
+
+app.post('/api/cache/:fsid', async (req, res) => {
+  const fsid = cacheFsid(req);
+  if (!storage.storageEnabled) throw new HttpError(501, 'Fast cache is not configured (set the S3_* variables)');
+  const name = typeof req.body?.name === 'string' ? req.body.name.slice(0, 200) : undefined;
+  startCopy(provider, fsid, name);
+  res.status(202).json(await getStatus(provider, fsid));
+});
+
+app.delete('/api/cache/:fsid', async (req, res) => {
+  const fsid = cacheFsid(req);
+  if (!storage.storageEnabled) throw new HttpError(501, 'Fast cache is not configured (set the S3_* variables)');
+  const result = await removeCached(fsid);
+  if (!result.removed) throw new HttpError(409, result.reason || 'Not cached');
+  res.json({ ok: true });
+});
+
 const uploadEnabled = typeof provider.upload === 'function';
 
 app.get('/api/upload/info', (_req, res) => {
@@ -435,6 +466,31 @@ app.get('/api/thumb', async (req, res) => {
   await streamThumb(res, url);
 });
 
+async function serveMedia(req: Request, res: Response, fsid: string): Promise<void> {
+  // Fast cache (S3-compatible bucket): if a complete copy exists, send the
+  // browser straight to a short-lived presigned URL on the bucket's CDN.
+  if (storage.storageEnabled) {
+    const cached = await storage.isCached(fsid).catch(() => false);
+    if (cached) {
+      const download = req.query.dl === '1';
+      const name = typeof req.query.name === 'string' ? req.query.name : undefined;
+      const url = await storage.presignMedia(
+        fsid,
+        download ? { downloadName: name ?? `night_stream-${fsid}` } : {},
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.redirect(302, url);
+      return;
+    }
+    // First play: copy in the background so the next play is instant.
+    if (cfg.autoCache && req.method === 'GET' && req.query.dl !== '1') {
+      const name = typeof req.query.name === 'string' ? req.query.name : undefined;
+      startCopy(provider, fsid, name);
+    }
+  }
+  await streamMedia(req, res, provider, fsid);
+}
+
 app.get('/api/stream/:fsid', async (req, res) => {
   const fsid = String(req.params.fsid ?? '');
   if (!/^\d+$/.test(fsid)) {
@@ -445,7 +501,7 @@ app.get('/api/stream/:fsid', async (req, res) => {
     res.status(404).json({ error: 'File not found' });
     return;
   }
-  await streamMedia(req, res, provider, fsid);
+  await serveMedia(req, res, fsid);
 });
 
 app.head('/api/stream/:fsid', async (req, res) => {
@@ -458,7 +514,7 @@ app.head('/api/stream/:fsid', async (req, res) => {
     res.status(404).end();
     return;
   }
-  await streamMedia(req, res, provider, fsid);
+  await serveMedia(req, res, fsid);
 });
 
 app.get('/api/hls', async (req, res) => {
