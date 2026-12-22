@@ -255,6 +255,16 @@ async function downloadRange(
 
 async function runCopy(provider: Provider, fsid: string, name: string | undefined, job: Job): Promise<void> {
   try {
+    // Already cached (e.g. uploaded directly to B2, or a previous process
+    // finished): never copy the same fs_id twice.
+    if (await storage.isCached(fsid)) {
+      job.status = 'done';
+      job.bytes = job.total;
+      job.error = undefined;
+      job.updatedAt = Date.now();
+      return;
+    }
+
     const info = await probeSource(provider, fsid, name);
     job.total = info.size;
     job.updatedAt = Date.now();
@@ -357,10 +367,6 @@ export function startCopy(provider: Provider, fsid: string, name?: string): Cach
   if (pending.size >= MAX_CONCURRENT_COPIES) return existing ? toStatus(existing) : null;
   pruneJobs();
 
-  if (existing && existing.status === 'done' && existing.bytes === existing.total) {
-    return toStatus(existing);
-  }
-
   const job: Job = {
     fsid,
     name,
@@ -397,9 +403,13 @@ export async function getStatus(provider: Provider, fsid: string): Promise<Cache
   const job = jobs.get(fsid);
   if (job && job.status !== 'done') return toStatus(job);
 
-  if (job?.status === 'done' || (await storage.isCached(fsid))) {
-    const total = job?.total ?? 0;
+  const cached = await storage.isCached(fsid);
+  if (job?.status === 'done' && cached) {
+    const total = job.total;
     return { fsid, enabled: true, status: 'cached', bytes: total, total, percent: 100 };
+  }
+  if (cached) {
+    return { fsid, enabled: true, status: 'cached', bytes: 0, total: 0, percent: 100 };
   }
 
   const paused = await storage.getUploadState(fsid).catch(() => null);

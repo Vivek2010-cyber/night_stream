@@ -308,6 +308,9 @@ export async function enforceCap(keepFsid: string, maxBytes: number): Promise<st
   for (const victim of victims) {
     if (total <= maxBytes) break;
     await s3().send(new DeleteObjectCommand({ Bucket: bucket(), Key: victim.key }));
+    if (victim.key.startsWith(cfg.storage.prefix)) {
+      markMissing(victim.key.slice(cfg.storage.prefix.length));
+    }
     total -= victim.size;
     removed.push(victim.key);
   }

@@ -410,6 +410,11 @@ app.get('/api/cache/:fsid', async (req, res) => {
 app.post('/api/cache/:fsid', async (req, res) => {
   const fsid = cacheFsid(req);
   if (!storage.storageEnabled) throw new HttpError(501, 'Fast cache is not configured (set the S3_* variables)');
+  // Idempotent: a file already in the bucket is never copied again.
+  if (await storage.isCached(fsid)) {
+    res.json(await getStatus(provider, fsid));
+    return;
+  }
   if (!canStartCopy(fsid)) throw new HttpError(429, 'Too many copies are running. Try again when one finishes.');
   const name = typeof req.body?.name === 'string' ? req.body.name.slice(0, 200) : undefined;
   startCopy(provider, fsid, name);
