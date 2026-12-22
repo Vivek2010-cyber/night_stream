@@ -78,6 +78,8 @@ interface Job {
 
 const jobs = new Map<string, Job>();
 const pending = new Map<string, Promise<void>>();
+/** Serializes copies that target the same content key (identical files, different fs_ids). */
+const contentQueues = new Map<string, Promise<void>>();
 
 function toStatus(job: Job): CacheStatus {
   return {
@@ -253,6 +255,27 @@ async function downloadRange(
   throw lastError instanceof Error ? lastError : new Error('Could not download the file');
 }
 
+async function attachExisting(
+  fsid: string,
+  md5: string | undefined,
+  targetKey: string,
+  job: Job,
+): Promise<boolean> {
+  if (!(await storage.hasObject(targetKey))) return false;
+  const size = await storage.objectSize(targetKey).catch(() => null);
+  if (!size || size <= 0) return false;
+  if (md5) {
+    await storage.putIndex(fsid, { key: targetKey, md5, size }).catch(() => {});
+  }
+  storage.markCached(fsid);
+  job.status = 'done';
+  job.total = size;
+  job.bytes = size;
+  job.error = undefined;
+  job.updatedAt = Date.now();
+  return true;
+}
+
 async function runCopy(provider: Provider, fsid: string, name: string | undefined, job: Job): Promise<void> {
   try {
     // Already cached (e.g. uploaded directly to B2, or a previous process
@@ -265,73 +288,104 @@ async function runCopy(provider: Provider, fsid: string, name: string | undefine
       return;
     }
 
-    const info = await probeSource(provider, fsid, name);
-    job.total = info.size;
-    job.updatedAt = Date.now();
+    // Content-addressed key when TeraBox gave us the md5: identical files under
+    // different fs_ids share one bucket object instead of storing copies.
+    const rawMd5 = provider.contentHash?.(fsid);
+    const md5 =
+      typeof rawMd5 === 'string' && /^[a-f0-9]{32}$/i.test(rawMd5) ? rawMd5.toLowerCase() : undefined;
+    const targetKey = md5 ? storage.contentKey(md5) : storage.objectKey(fsid);
 
-    let state = await storage.getUploadState(fsid);
-    if (state && (state.key !== storage.objectKey(fsid) || state.size !== info.size)) {
-      await storage.abortUpload(fsid, state.uploadId);
-      await storage.deleteUploadState(fsid);
-      state = null;
-    }
+    if (await attachExisting(fsid, md5, targetKey, job)) return;
 
-    let restarted = false;
-    for (;;) {
-      try {
-        if (!state) {
-          const uploadId = await storage.beginUpload(fsid, info.contentType);
-          state = {
-            key: storage.objectKey(fsid),
-            uploadId,
-            size: info.size,
-            partSize: PART_SIZE,
-            contentType: info.contentType,
-            parts: [],
-          };
-          await storage.putUploadState(fsid, state);
-        }
+    // Serialize copies that resolve to the same object key so two identical
+    // files played at the same time cannot run duplicate uploads.
+    const previous = contentQueues.get(targetKey) ?? Promise.resolve();
+    let unlock!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      unlock = resolve;
+    });
+    const tail = previous.then(() => gate);
+    contentQueues.set(targetKey, tail);
+    await previous;
 
-        const active: storage.UploadState = state;
-        const completed = active.parts.length;
-        const totalParts = Math.max(1, Math.ceil(info.size / active.partSize));
-        job.bytes = Math.min(info.size, completed * active.partSize);
+    try {
+      if (await attachExisting(fsid, md5, targetKey, job)) return;
 
-        for (let partNumber = completed + 1; partNumber <= totalParts; partNumber += 1) {
-          const start = (partNumber - 1) * active.partSize;
-          const end = Math.min(info.size, start + active.partSize) - 1;
-          const body = await downloadRange(provider, fsid, start, end, (received) => {
-            job.bytes = Math.min(info.size, start + received);
-            job.updatedAt = Date.now();
-          });
+      const info = await probeSource(provider, fsid, name);
+      job.total = info.size;
+      job.updatedAt = Date.now();
 
-          const etag = await storage.uploadPart(fsid, active.uploadId, partNumber, body);
-          active.parts.push({ PartNumber: partNumber, ETag: etag });
-          await storage.putUploadState(fsid, active);
-          job.bytes = Math.min(info.size, end + 1);
-          job.updatedAt = Date.now();
-        }
-
-        await storage.completeUpload(fsid, active.uploadId, active.parts);
+      let state = await storage.getUploadState(fsid);
+      if (state && (state.key !== targetKey || state.size !== info.size)) {
+        await storage.abortUpload(state.key, state.uploadId);
         await storage.deleteUploadState(fsid);
-        storage.markCached(fsid);
-        if (cfg.cacheMaxBytes > 0) {
-          await storage.enforceCap(fsid, cfg.cacheMaxBytes).catch(() => []);
-        }
-        job.status = 'done';
-        job.bytes = info.size;
-        job.error = undefined;
-        job.updatedAt = Date.now();
-        return;
-      } catch (error) {
-        if (!restarted && storage.isNoSuchUpload(error)) {
-          restarted = true;
-          await storage.deleteUploadState(fsid);
-          state = null;
-          continue;
-        }
-        throw error;
+        state = null;
       }
+
+      let restarted = false;
+      for (;;) {
+        try {
+          if (!state) {
+            const uploadId = await storage.beginUpload(targetKey, info.contentType);
+            state = {
+              key: targetKey,
+              md5,
+              uploadId,
+              size: info.size,
+              partSize: PART_SIZE,
+              contentType: info.contentType,
+              parts: [],
+            };
+            await storage.putUploadState(fsid, state);
+          }
+
+          const active: storage.UploadState = state;
+          const completed = active.parts.length;
+          const totalParts = Math.max(1, Math.ceil(info.size / active.partSize));
+          job.bytes = Math.min(info.size, completed * active.partSize);
+
+          for (let partNumber = completed + 1; partNumber <= totalParts; partNumber += 1) {
+            const start = (partNumber - 1) * active.partSize;
+            const end = Math.min(info.size, start + active.partSize) - 1;
+            const body = await downloadRange(provider, fsid, start, end, (received) => {
+              job.bytes = Math.min(info.size, start + received);
+              job.updatedAt = Date.now();
+            });
+
+            const etag = await storage.uploadPart(active.key, active.uploadId, partNumber, body);
+            active.parts.push({ PartNumber: partNumber, ETag: etag });
+            await storage.putUploadState(fsid, active);
+            job.bytes = Math.min(info.size, end + 1);
+            job.updatedAt = Date.now();
+          }
+
+          await storage.completeUpload(active.key, active.uploadId, active.parts);
+          if (md5) {
+            await storage.putIndex(fsid, { key: active.key, md5, size: info.size });
+          }
+          await storage.deleteUploadState(fsid);
+          storage.markCached(fsid);
+          if (cfg.cacheMaxBytes > 0) {
+            await storage.enforceCap(active.key, cfg.cacheMaxBytes).catch(() => []);
+          }
+          job.status = 'done';
+          job.bytes = info.size;
+          job.error = undefined;
+          job.updatedAt = Date.now();
+          return;
+        } catch (error) {
+          if (!restarted && storage.isNoSuchUpload(error)) {
+            restarted = true;
+            await storage.deleteUploadState(fsid);
+            state = null;
+            continue;
+          }
+          throw error;
+        }
+      }
+    } finally {
+      unlock();
+      if (contentQueues.get(targetKey) === tail) contentQueues.delete(targetKey);
     }
   } catch (error) {
     job.status = 'error';
@@ -433,8 +487,8 @@ export async function removeCached(fsid: string): Promise<{ removed: boolean; re
   if (!storage.storageEnabled) return { removed: false, reason: 'disabled' };
   if (pending.has(fsid)) return { removed: false, reason: 'copy in progress' };
   await storage.deleteUploadState(fsid);
-  if (!(await storage.isCached(fsid))) return { removed: false, reason: 'not cached' };
-  await storage.deleteCached(fsid);
+  const removed = await storage.deleteCached(fsid).catch(() => false);
+  if (!removed) return { removed: false, reason: 'not cached' };
   jobs.delete(fsid);
   return { removed: true };
 }

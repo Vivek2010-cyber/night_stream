@@ -70,6 +70,9 @@ function normalizeEntry(raw: any, parentDir: string, trustParentDir: boolean): M
     thumb = undefined;
   }
 
+  const rawMd5 = typeof raw.md5 === 'string' ? raw.md5.trim().toLowerCase() : '';
+  const md5 = /^[a-f0-9]{32}$/.test(rawMd5) ? rawMd5 : undefined;
+
   return {
     id: String(id),
     name,
@@ -79,6 +82,7 @@ function normalizeEntry(raw: any, parentDir: string, trustParentDir: boolean): M
     mtime: Number(raw.server_mtime ?? raw.mtime ?? raw.ctime ?? 0) || 0,
     kind: isDir ? 'folder' : kindFor(name),
     thumb,
+    md5: isDir ? undefined : md5,
   };
 }
 
@@ -318,6 +322,10 @@ export class TeraBoxProvider implements Provider {
   // accepts these, so a guest cannot stream arbitrary files from the account by
   // guessing an fs_id that was never exposed by this library.
   private readonly knownIds = new TtlCache<string, true>(7 * 24 * 60 * 60_000, 50_000);
+  private readonly meta = new TtlCache<string, { kind: Kind; md5?: string }>(
+    7 * 24 * 60 * 60_000,
+    50_000,
+  );
   private dirQueue: Promise<unknown> = Promise.resolve();
 
   constructor() {
@@ -362,12 +370,22 @@ export class TeraBoxProvider implements Provider {
 
   private remember(items: MediaItem[]): void {
     for (const item of items) {
-      if (item.id && inLibraryRoot(item.path)) this.knownIds.set(item.id, true);
+      if (!item.id || !inLibraryRoot(item.path)) continue;
+      this.knownIds.set(item.id, true);
+      this.meta.set(item.id, { kind: item.kind, md5: item.md5 });
     }
   }
 
   isKnown(fsid: string): boolean {
     return this.knownIds.get(fsid) === true;
+  }
+
+  kindOf(fsid: string): Kind | undefined {
+    return this.meta.get(fsid)?.kind;
+  }
+
+  contentHash(fsid: string): string | undefined {
+    return this.meta.get(fsid)?.md5;
   }
 
   async search(term: string): Promise<MediaItem[]> {

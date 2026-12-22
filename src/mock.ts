@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AccountInfo, MediaItem, Provider } from './provider.js';
@@ -71,6 +72,7 @@ const ALL_FILES = [...ROOT_FILES, ...MOVIE_FILES, ...CLIP_FILES];
 /** Local demo library so the UI and range streaming can be tested without TeraBox. */
 export class MockProvider implements Provider {
   readonly name = 'mock';
+  private readonly hashes = new Map<string, string>();
 
   async list(dir: string): Promise<MediaItem[]> {
     switch (dir) {
@@ -112,5 +114,21 @@ export class MockProvider implements Provider {
     const file = ALL_FILES.find((f) => f.id === fsid);
     if (!file) return null;
     return fixturePath(file);
+  }
+
+  kindOf(fsid: string): MediaItem['kind'] | undefined {
+    return ALL_FILES.find((f) => f.id === fsid)?.kind;
+  }
+
+  contentHash(fsid: string): string | undefined {
+    const file = ALL_FILES.find((f) => f.id === fsid);
+    const full = file && fixturePath(file);
+    if (!full) return undefined;
+    let hash = this.hashes.get(full);
+    if (!hash) {
+      hash = crypto.createHash('md5').update(fs.readFileSync(full)).digest('hex');
+      this.hashes.set(full, hash);
+    }
+    return hash;
   }
 }

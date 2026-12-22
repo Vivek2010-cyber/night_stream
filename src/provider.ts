@@ -12,6 +12,8 @@ export interface MediaItem {
   kind: Kind;
   /** Remote thumbnail URL (not signed). */
   thumb?: string;
+  /** Whole-file MD5 when the provider exposes it (used for content dedupe). */
+  md5?: string;
 }
 
 export interface AccountInfo {
@@ -41,6 +43,10 @@ export interface Provider {
   invalidate?(dir?: string): void;
   /** Whether an fs_id is known to belong to the exposed library (optional). */
   isKnown?(fsid: string): boolean;
+  /** File kind for an fs_id if the provider has seen it (used to gate auto-cache). */
+  kindOf?(fsid: string): Kind | undefined;
+  /** Whole-file MD5 for an fs_id if known (used to dedupe identical content). */
+  contentHash?(fsid: string): string | undefined;
   /** Fetch an HLS playlist for on-the-fly transcoding. */
   hls(path: string, quality: string): Promise<string>;
   account(): Promise<AccountInfo | null>;

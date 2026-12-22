@@ -516,10 +516,12 @@ async function serveMedia(req: Request, res: Response, fsid: string): Promise<vo
       res.redirect(302, url);
       return;
     }
-    // First play: copy in the background so the next play is instant.
+    // First play: copy video/audio in the background so the next play is instant.
+    // Images/documents only cache when someone presses the cache button.
     if (cfg.autoCache && req.method === 'GET' && req.query.dl !== '1' && canStartCopy(fsid)) {
       const name = typeof req.query.name === 'string' ? req.query.name : undefined;
-      startCopy(provider, fsid, name);
+      const kind = provider.kindOf?.(fsid) ?? kindFor(name ?? '');
+      if (kind === 'video' || kind === 'audio') startCopy(provider, fsid, name);
     }
   }
   await streamMedia(req, res, provider, fsid);

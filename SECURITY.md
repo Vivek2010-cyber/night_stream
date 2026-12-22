@@ -32,7 +32,7 @@ Not protected against:
 | Headers | CSP, HSTS on HTTPS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, CORP/COOP; thumbnails and cached media marked `private` |
 | Secrets | `ndus` stays server-side; logs redact cookies and signed-URL tokens; `.env` gitignored; storage diagnostics return only presence booleans and a bucket-check status, never bucket/endpoint identifiers |
 | Uploads | One file per request, configurable size cap, sanitized names, random temp names, `0700` temp dir, boot cleanup, per-IP rate limit; stored multipart state validated before use |
-| Abuse | Per-IP limits on metadata APIs, diagnostics, cache mutations and uploads; at most 2 concurrent background cache copies with bounded job tables; cache starts are idempotent per fs_id (an existing bucket object is never copied again); limiter memory is capped |
+| Abuse | Per-IP limits on metadata APIs, diagnostics, cache mutations and uploads; at most 2 concurrent background cache copies with bounded job tables; cache starts are idempotent per fs_id and identical content under different fs_ids shares one content-addressed object; limiter memory is capped |
 
 ## Deployment checklist
 

@@ -82,7 +82,7 @@ npm start                        # http://localhost:3000
 | `S3_BUCKET` | no | — | Fast cache: bucket name. |
 | `S3_KEY_ID` / `S3_APP_KEY` | no | — | Fast cache: S3 application key ID and secret (B2 Application Key). |
 | `S3_PREFIX` | no | `media/` | Fast cache: key prefix inside the bucket. |
-| `AUTO_CACHE` | no | on | `0` disables starting a background copy on first play. |
+| `AUTO_CACHE` | no | on | `0` disables starting a background copy on first play. Auto-cache applies to video/audio only; images and documents are cached only when requested explicitly. |
 | `CACHE_MAX_GB` | no | `8` | Evict oldest cached files once the bucket holds more than this; `0` = no cap. |
 | `INSECURE_COOKIES` | no | off | Set to `1` only for plain-HTTP LAN use. |
 | `MOCK` | no | off | `1` = local demo library. Refused when `NODE_ENV=production`. |
@@ -164,9 +164,14 @@ S3-compatible bucket, then streamed straight from that bucket's CDN at full spee
 
 How it behaves:
 
-- The first time a file is played, the server starts copying it to the bucket in 8 MB parts (resumable:
-  progress is stored in `<prefix>_state/<fsid>.json` inside the bucket). The watch page shows a progress
-  bar; **Resume fast copy** continues a copy interrupted by a sleep/restart.
+- The first time a video or audio file is played, the server starts copying it to the bucket in 8 MB parts
+  (resumable: progress is stored in `<prefix>_state/<fsid>.json` inside the bucket). The watch page shows
+  a progress bar; **Resume fast copy** continues a copy interrupted by a sleep/restart. Images and
+  documents are never auto-cached; use the cache button on their page if you want them stored too.
+- Copies are deduplicated: when TeraBox reports the file's MD5, the object is stored at
+  `<prefix>_content/<md5>` and each fs_id gets a small `<prefix>_index/<fsid>.json` pointer, so the same
+  file uploaded twice under different fs_ids uses one bucket object. Existing direct objects
+  (`<prefix><fsid>`) and objects uploaded with `upload-url` keep working unchanged.
 - Once cached, `/api/stream/:fsid` replies `302` to a presigned bucket URL valid for 6 hours. The
   browser fetches directly from the bucket CDN — no TeraBox, no Render egress. Downloads (`?dl=1`) use
   the same fast path.
