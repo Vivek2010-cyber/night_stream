@@ -3,16 +3,28 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#08090e" />
-    <title>Night_stream</title>
+    <meta name="theme-color" content="#06070b" />
+    <meta
+      name="description"
+      content="Vivek — developer and builder. Night_stream, a private media library with a fast cloud cache."
+    />
+    <title>Night_stream · Vivek</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
+    <div class="page-glow" aria-hidden="true"></div>
+    <canvas id="bg-canvas" aria-hidden="true"></canvas>
+
     <header class="topbar">
-      <a class="brand" href="/">
-        <span class="brand-dot"></span>
-        Night<span class="accent">_stream</span>
+      <a class="brand" href="/" aria-label="Vivek.dev — Night_stream home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M5 6.5 12 18l7-11.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+        <span class="brand-name">vivek<span class="brand-dim">.dev</span></span>
+        <span class="brand-tag">night_stream</span>
       </a>
 
       <form class="search" id="searchForm" role="search">
@@ -37,29 +49,270 @@
       </div>
     </header>
 
-    <main>
-      <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+    <main class="page">
+      <section class="library-shell" id="library" aria-label="Night_stream library">
+        <p class="library-eyebrow"><span class="status-dot" aria-hidden="true"></span>Night_stream · Private library</p>
 
-      <section class="row hidden" id="continueRow">
-        <div class="section-head">
-          <h2>Continue watching</h2>
-          <button class="ghost small" id="clearContinue" type="button">Clear history</button>
-        </div>
-        <div class="rail" id="continueRail"></div>
-      </section>
+        <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
 
-      <section>
-        <div class="section-head">
-          <h1 id="title">Library</h1>
-          <div class="section-tools">
-            <span class="count" id="count"></span>
-            <button class="ghost small" id="refreshBtn" type="button" title="Reload this folder from TeraBox">Refresh</button>
+        <section class="row hidden" id="continueRow">
+          <div class="section-head">
+            <h2>Continue watching</h2>
+            <button class="ghost small" id="clearContinue" type="button">Clear history</button>
           </div>
-        </div>
-        <div class="grid" id="grid"></div>
-        <div class="empty hidden" id="empty"></div>
+          <div class="rail" id="continueRail"></div>
+        </section>
+
+        <section class="library-block" aria-label="Files">
+          <div class="section-head">
+            <h1 id="title">Library</h1>
+            <div class="section-tools">
+              <span class="count" id="count"></span>
+              <button class="ghost small" id="refreshBtn" type="button" title="Reload this folder from TeraBox">Refresh</button>
+            </div>
+          </div>
+          <div class="grid" id="grid"></div>
+          <div class="empty hidden" id="empty"></div>
+        </section>
       </section>
+
+      <!-- ------------------------------------------------------- 01 — featured -->
+      <div class="pf-wrap">
+        <section class="pf-section" id="work" aria-labelledby="work-title">
+          <div class="pf-head" data-reveal>
+            <p class="pf-label">01 — Featured build</p>
+            <h2 id="work-title">Night_stream</h2>
+            <p class="pf-lead">
+              A private streaming layer that caches TeraBox media in Backblaze B2 for instant playback.
+            </p>
+          </div>
+
+          <article class="pf-project" data-reveal>
+            <div class="pf-project-copy">
+              <div class="pf-kicker">
+                <span class="pf-pill">Media server</span>
+                <span class="pf-pill">Fast cache</span>
+                <span class="pf-pill">Private access</span>
+              </div>
+
+              <h3>Slow source. Instant playback.</h3>
+              <p>
+                Private B2 cache with resumable 8 MB copies, MD5 dedupe, and short-lived presigned links.
+              </p>
+
+              <ul class="pf-feature-list">
+                <li>
+                  <span class="pf-check" aria-hidden="true">✓</span>
+                  <span><strong>Instant playback</strong> — redirects straight to B2 CDN.</span>
+                </li>
+                <li>
+                  <span class="pf-check" aria-hidden="true">✓</span>
+                  <span><strong>Private by default</strong> — secure sessions and rate limits.</span>
+                </li>
+                <li>
+                  <span class="pf-check" aria-hidden="true">✓</span>
+                  <span><strong>Resumable &amp; deduped</strong> — 8 MB parts, stored once.</span>
+                </li>
+              </ul>
+
+              <div class="pf-tech-row" aria-label="Built with">
+                <span>Node.js</span><span>TypeScript</span><span>Express</span><span>Backblaze B2</span><span>HLS</span>
+              </div>
+            </div>
+
+            <div class="pf-project-visual">
+              <div class="pf-flow-panel">
+                <div class="pf-flow-title">
+                  <span>Request flow</span>
+                  <span class="pf-flow-live"><span class="pf-dot"></span>Live path</span>
+                </div>
+
+                <div class="pf-flow-diagram" aria-label="TeraBox to Render to Backblaze B2 to Browser">
+                  <div class="pf-flow-node pf-node-source">
+                    <span class="pf-node-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9Z" />
+                        <path d="M4 10h16M8 15h4" stroke-linecap="round" />
+                      </svg>
+                    </span>
+                    <strong>TeraBox</strong>
+                    <small>Source library</small>
+                  </div>
+
+                  <div class="pf-flow-link" aria-hidden="true"><span></span></div>
+
+                  <div class="pf-flow-node pf-node-render">
+                    <span class="pf-node-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path d="M12 3v18M5 8l7-5 7 5M5 16l7 5 7-5" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </span>
+                    <strong>Render</strong>
+                    <small>Private proxy</small>
+                  </div>
+
+                  <div class="pf-flow-link" aria-hidden="true"><span></span></div>
+
+                  <div class="pf-flow-node pf-node-b2">
+                    <span class="pf-node-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <ellipse cx="12" cy="6" rx="8" ry="3" />
+                        <path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+                      </svg>
+                    </span>
+                    <strong>B2 cache</strong>
+                    <small>Private bucket</small>
+                  </div>
+
+                  <div class="pf-flow-link" aria-hidden="true"><span></span></div>
+
+                  <div class="pf-flow-node pf-node-browser">
+                    <span class="pf-node-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+                        <path d="M3.5 9h17" />
+                        <circle cx="7" cy="6.8" r=".7" fill="currentColor" stroke="none" />
+                      </svg>
+                    </span>
+                    <strong>Browser</strong>
+                    <small>Fast playback</small>
+                  </div>
+                </div>
+
+                <div class="pf-flow-result">
+                  <div>
+                    <span class="pf-result-label">Stream response</span>
+                    <code>302 → presigned CDN URL</code>
+                  </div>
+                  <div>
+                    <span class="pf-result-label">Cache lifetime</span>
+                    <code>6 h link · private bucket</code>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <!-- ------------------------------------------------------- 02 — focus -->
+        <section class="pf-section" id="focus" aria-labelledby="focus-title">
+          <div class="pf-head" data-reveal>
+            <p class="pf-label">02 — Focus</p>
+            <h2 id="focus-title">What I focus on.</h2>
+            <p class="pf-lead">Clean surface, solid foundations.</p>
+          </div>
+
+          <div class="pf-focus-grid">
+            <article class="pf-focus-card spotlight" data-reveal>
+              <span class="pf-focus-number">01</span>
+              <span class="pf-focus-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+                  <path d="M3.5 9h17M8 14h5" stroke-linecap="round" />
+                </svg>
+              </span>
+              <h3>Interface</h3>
+              <p>Calm dark layouts, clear hierarchy, and subtle motion.</p>
+            </article>
+
+            <article class="pf-focus-card spotlight" data-reveal>
+              <span class="pf-focus-number">02</span>
+              <span class="pf-focus-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </span>
+              <h3>Backend</h3>
+              <p>Small TypeScript services with clean, predictable APIs.</p>
+            </article>
+
+            <article class="pf-focus-card spotlight" data-reveal>
+              <span class="pf-focus-number">03</span>
+              <span class="pf-focus-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M12 3.5 5 6.5v5.2c0 4.1 2.8 7.4 7 8.8 4.2-1.4 7-4.7 7-8.8V6.5l-7-3Z" />
+                  <path d="m9 12 2.1 2.1L15.2 10" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </span>
+              <h3>Security</h3>
+              <p>Private by default: strict headers, safe links, server-side secrets.</p>
+            </article>
+          </div>
+        </section>
+
+        <!-- ----------------------------------------------------- 03 — contact -->
+        <section class="pf-section pf-contact" id="contact" aria-labelledby="contact-title">
+          <div class="pf-contact-card" data-reveal>
+            <div class="pf-contact-copy">
+              <p class="pf-label">03 — Contact</p>
+              <h2 id="contact-title">Have something worth building?</h2>
+              <p>Find my code and projects on GitHub.</p>
+            </div>
+
+            <div class="pf-links">
+              <a
+                class="pf-link-card spotlight"
+                href="https://vaultwarden.moonsleep0.prod.page/#/login"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <span class="pf-link-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M12 3.5 5 6.5v5.2c0 4.1 2.8 7.4 7 8.8 4.2-1.4 7-4.7 7-8.8V6.5l-7-3Z" />
+                    <rect x="9.2" y="10.2" width="5.6" height="4.8" rx="1.1" />
+                    <path d="M10.4 10.2V9a1.6 1.6 0 0 1 3.2 0v1.2" stroke-linecap="round" />
+                  </svg>
+                </span>
+                <span class="pf-link-copy">
+                  <span class="pf-link-label">Live service</span>
+                  <strong>Vaultwarden</strong>
+                  <small>My private password vault — open the login page.</small>
+                </span>
+                <span class="pf-link-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M7 17 17 7M9 7h8v8" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </span>
+              </a>
+
+              <a
+                class="pf-link-card spotlight"
+                href="https://github.com/Vivek2010-cyber"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <span class="pf-link-icon pf-link-icon-github" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.77-.24.77-.54v-1.9c-3.12.68-3.78-1.32-3.78-1.32-.51-1.3-1.25-1.64-1.25-1.64-1.02-.7.08-.68.08-.68 1.13.08 1.72 1.16 1.72 1.16 1 1.72 2.63 1.22 3.27.93.1-.72.39-1.22.71-1.5-2.49-.28-5.11-1.25-5.11-5.55 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.98 0 0 .94-.3 3.09 1.15a10.7 10.7 0 0 1 5.63 0c2.14-1.45 3.08-1.15 3.08-1.15.61 1.55.23 2.7.11 2.98.72.79 1.16 1.79 1.16 3.02 0 4.31-2.63 5.26-5.13 5.54.4.35.76 1.03.76 2.08v3.08c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8Z" />
+                  </svg>
+                </span>
+                <span class="pf-link-copy">
+                  <span class="pf-link-label">Code &amp; projects</span>
+                  <strong>GitHub</strong>
+                  <small>More builds, experiments and open work.</small>
+                </span>
+                <span class="pf-link-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M7 17 17 7M9 7h8v8" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </span>
+              </a>
+            </div>
+          </div>
+        </section>
+      </div>
     </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>© <span id="year">2026</span> Vivek · Night_stream</span>
+        <span class="footer-note">
+          <a href="#library">Library</a> ·
+          <a class="footer-link" href="https://github.com/Vivek2010-cyber" target="_blank" rel="noreferrer">GitHub ↗</a> ·
+          <a class="footer-link" href="https://vaultwarden.moonsleep0.prod.page/#/login" target="_blank" rel="noreferrer">Vaultwarden ↗</a>
+        </span>
+      </div>
+    </footer>
 
     <div class="toast hidden" id="toast" role="status"></div>
 
@@ -99,6 +352,7 @@
       </div>
     </div>
 
+    <script src="/ambient.js" defer></script>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

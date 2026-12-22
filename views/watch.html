@@ -3,16 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#08090e" />
+    <meta name="theme-color" content="#06070b" />
     <title>Watch · Night_stream</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
+    <div class="page-glow" aria-hidden="true"></div>
+    <canvas id="bg-canvas" aria-hidden="true"></canvas>
+
     <header class="topbar">
-      <a class="brand" href="/">
-        <span class="brand-dot"></span>
-        Night<span class="accent">_stream</span>
+      <a class="brand" href="/" aria-label="Vivek.dev — back to library">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M5 6.5 12 18l7-11.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+        <span class="brand-name">vivek<span class="brand-dim">.dev</span></span>
+        <span class="brand-tag">night_stream</span>
       </a>
 
       <div class="top-actions">
@@ -44,6 +52,7 @@
     </main>
 
     <div class="toast hidden" id="toast" role="status"></div>
+    <script src="/ambient.js" defer></script>
     <script type="module" src="/watch.js"></script>
   </body>
 </html>
