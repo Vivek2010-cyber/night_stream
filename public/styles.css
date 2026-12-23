@@ -84,6 +84,32 @@ select {
   transition: background 0.25s linear;
 }
 
+.bg-flood {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(1000px 680px at 18% 22%, rgba(255, 226, 178, 0.5), transparent 68%),
+    radial-gradient(900px 640px at 82% 72%, rgba(190, 178, 255, 0.4), transparent 72%),
+    #f7f5ff;
+  transition: opacity 2s cubic-bezier(0.5, 0, 0.9, 1);
+}
+
+html.cosmic-flood .bg-flood {
+  opacity: 1;
+  transition-duration: 0.45s;
+  transition-timing-function: ease;
+}
+
+/* Theme flips are instant; suppress element color transitions for that frame. */
+html.cosmic-snap *:not(.bg-flood),
+html.cosmic-snap *::before,
+html.cosmic-snap *::after {
+  transition: none !important;
+}
+
 #bg-canvas {
   position: fixed;
   inset: 0;
@@ -91,7 +117,7 @@ select {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  opacity: 0.72;
+  opacity: 1;
 }
 
 .topbar,
@@ -1552,25 +1578,7 @@ body.modal-open {
   font-size: 10.5px;
 }
 
-/* ------------------------------------------------------------- focus cards */
-.pf-focus-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.pf-focus-card {
-  position: relative;
-  overflow: hidden;
-  padding: 20px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: rgba(13, 16, 26, 0.72);
-  transition: border-color 0.2s ease, transform 0.2s ease, background 0.2s ease;
-  backdrop-filter: blur(8px);
-}
-
-.pf-focus-card::before,
+/* ------------------------------------------------------------- link cards */
 .pf-link-card::before {
   content: '';
   position: absolute;
@@ -1581,54 +1589,8 @@ body.modal-open {
   transition: opacity 0.2s ease;
 }
 
-.pf-focus-card:hover {
-  transform: translateY(-3px);
-  border-color: var(--border-strong);
-  background: rgba(17, 21, 33, 0.88);
-}
-
-.pf-focus-card:hover::before,
 .pf-link-card:hover::before {
   opacity: 1;
-}
-
-.pf-focus-number {
-  position: absolute;
-  top: 18px;
-  right: 20px;
-  color: var(--muted-2);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-}
-
-.pf-focus-icon {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  margin-bottom: 20px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: linear-gradient(145deg, rgba(139, 108, 255, 0.18), rgba(45, 212, 255, 0.06));
-  color: #c8c0ff;
-}
-
-.pf-focus-icon svg {
-  width: 20px;
-  height: 20px;
-}
-
-.pf-focus-card h3 {
-  margin: 0;
-  font-size: 16.5px;
-  letter-spacing: -0.02em;
-}
-
-.pf-focus-card p {
-  margin: 7px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
 }
 
 /* ----------------------------------------------------------------- contact */
@@ -1827,10 +1789,6 @@ body.modal-open {
 }
 
 @media (max-width: 820px) {
-  .pf-focus-grid {
-    grid-template-columns: 1fr;
-  }
-
   .pf-contact-card {
     align-items: flex-start;
     flex-direction: column;
@@ -1966,6 +1924,244 @@ body.modal-open {
   }
 }
 
+/* ------------------------------------------------------- white-out phase */
+html.cosmic-white {
+  --bg: #f5f3ff;
+  --bg-soft: #ece9fb;
+  --card: #fbfaff;
+  --card-hover: #ffffff;
+  --border: rgba(24, 20, 48, 0.12);
+  --border-strong: rgba(24, 20, 48, 0.2);
+  --text: #151225;
+  --muted: #484462;
+  --muted-2: #655f7e;
+  --accent: #6d4df2;
+  --accent-2: #087fa8;
+  --green: #0f7d5d;
+  --danger: #bf2946;
+  --shadow: 0 30px 80px rgba(50, 40, 110, 0.18);
+  color-scheme: light;
+}
+
+html.cosmic-white .topbar {
+  background: rgba(247, 245, 255, 0.66);
+}
+
+html.cosmic-white .topbar.is-scrolled {
+  background: rgba(247, 245, 255, 0.9);
+}
+
+html.cosmic-white .brand-mark {
+  border-color: rgba(109, 77, 242, 0.32);
+  background: linear-gradient(145deg, rgba(109, 77, 242, 0.18), rgba(8, 127, 168, 0.08));
+  color: #4b32c4;
+}
+
+html.cosmic-white .brand-tag,
+html.cosmic-white .search input,
+html.cosmic-white .ghost,
+html.cosmic-white .library-eyebrow,
+html.cosmic-white .auth-pill,
+html.cosmic-white .pf-pill,
+html.cosmic-white .pf-tech-row span,
+html.cosmic-white .pf-flow-node,
+html.cosmic-white .cache-bar {
+  background: rgba(24, 20, 48, 0.04);
+}
+
+html.cosmic-white .search input:focus {
+  border-color: rgba(109, 77, 242, 0.55);
+  background: rgba(24, 20, 48, 0.06);
+}
+
+html.cosmic-white .search button {
+  background: rgba(24, 20, 48, 0.07);
+}
+
+html.cosmic-white .search button:hover,
+html.cosmic-white .ghost:hover,
+html.cosmic-white .modal-close:hover {
+  border-color: var(--border-strong);
+  background: rgba(24, 20, 48, 0.09);
+  color: var(--text);
+}
+
+html.cosmic-white .poster {
+  border-color: rgba(24, 20, 48, 0.16);
+  background:
+    linear-gradient(140deg, rgba(139, 108, 255, 0.34), rgba(45, 212, 255, 0.12)),
+    #141725;
+}
+
+html.cosmic-white .skeleton .poster,
+html.cosmic-white .skeleton .line {
+  background: linear-gradient(100deg, #e4e0f4 30%, #f2f0fb 50%, #e4e0f4 70%);
+  background-size: 220% 100%;
+}
+
+html.cosmic-white .auth-card {
+  border-color: var(--border-strong);
+  background:
+    radial-gradient(420px 240px at 92% 0%, rgba(8, 127, 168, 0.08), transparent 65%),
+    radial-gradient(480px 260px at 4% 100%, rgba(109, 77, 242, 0.11), transparent 70%),
+    rgba(255, 255, 255, 0.78);
+  box-shadow: var(--shadow);
+}
+
+html.cosmic-white .auth-card input {
+  background: rgba(24, 20, 48, 0.04);
+}
+
+html.cosmic-white .auth-card input:focus {
+  border-color: rgba(109, 77, 242, 0.6);
+  background: rgba(24, 20, 48, 0.06);
+}
+
+html.cosmic-white .pf-project {
+  background:
+    radial-gradient(650px 340px at 92% 5%, rgba(8, 127, 168, 0.07), transparent 70%),
+    radial-gradient(520px 320px at 4% 100%, rgba(109, 77, 242, 0.1), transparent 70%),
+    rgba(255, 255, 255, 0.78);
+  box-shadow: 0 24px 70px rgba(50, 40, 110, 0.12);
+}
+
+html.cosmic-white .pf-flow-panel {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+html.cosmic-white .pf-flow-title {
+  color: var(--text);
+}
+
+html.cosmic-white .pf-flow-node {
+  background: rgba(24, 20, 48, 0.035);
+}
+
+html.cosmic-white .pf-flow-link {
+  background: rgba(24, 20, 48, 0.13);
+}
+
+html.cosmic-white .pf-node-icon {
+  border-color: var(--border);
+  background: rgba(24, 20, 48, 0.04);
+  color: #3f3a61;
+}
+
+html.cosmic-white .pf-node-source .pf-node-icon {
+  border-color: rgba(8, 127, 168, 0.24);
+  background: rgba(8, 127, 168, 0.09);
+  color: #076b8d;
+}
+
+html.cosmic-white .pf-node-render .pf-node-icon {
+  border-color: rgba(109, 77, 242, 0.24);
+  background: rgba(109, 77, 242, 0.1);
+  color: #5237c9;
+}
+
+html.cosmic-white .pf-node-b2 .pf-node-icon {
+  border-color: rgba(180, 108, 10, 0.25);
+  background: rgba(196, 121, 16, 0.1);
+  color: #965b08;
+}
+
+html.cosmic-white .pf-node-browser .pf-node-icon {
+  border-color: rgba(15, 125, 93, 0.24);
+  background: rgba(15, 125, 93, 0.09);
+  color: #0c7356;
+}
+
+html.cosmic-white .pf-flow-result code {
+  color: #383453;
+}
+
+html.cosmic-white .pf-feature-list strong {
+  color: var(--text);
+}
+
+html.cosmic-white .pf-check {
+  border-color: rgba(15, 125, 93, 0.28);
+  background: rgba(15, 125, 93, 0.1);
+}
+
+html.cosmic-white .pf-contact-card {
+  background:
+    radial-gradient(480px 260px at 86% 0%, rgba(8, 127, 168, 0.09), transparent 65%),
+    radial-gradient(520px 280px at 10% 100%, rgba(109, 77, 242, 0.12), transparent 70%),
+    rgba(255, 255, 255, 0.76);
+  box-shadow: 0 30px 80px rgba(50, 40, 110, 0.14);
+}
+
+html.cosmic-white .pf-link-card {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+html.cosmic-white .pf-link-card:hover {
+  background: rgba(255, 255, 255, 0.94);
+}
+
+html.cosmic-white .pf-link-icon {
+  border-color: rgba(15, 125, 93, 0.24);
+  background: rgba(15, 125, 93, 0.1);
+  color: #0c7356;
+}
+
+html.cosmic-white .pf-link-icon-github {
+  border-color: var(--border);
+  background: rgba(24, 20, 48, 0.05);
+  color: #242038;
+}
+
+html.cosmic-white .site-footer {
+  background: rgba(255, 255, 255, 0.4);
+}
+
+html.cosmic-white .top-actions select,
+html.cosmic-white .watch-actions select {
+  background: var(--card);
+  color: var(--text);
+}
+
+html.cosmic-white .cache-bar {
+  background: rgba(24, 20, 48, 0.04);
+}
+
+html.cosmic-white .cache-pill {
+  color: #0c7356;
+}
+
+html.cosmic-white .cache-progress {
+  background: rgba(24, 20, 48, 0.11);
+}
+
+html.cosmic-white .hint {
+  border-color: rgba(163, 109, 8, 0.3);
+  background: rgba(234, 179, 8, 0.16);
+  color: #7a4e05;
+}
+
+html.cosmic-white .player-status {
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--text);
+}
+
+html.cosmic-white .toast {
+  background: rgba(255, 255, 255, 0.95);
+  color: var(--text);
+}
+
+html.cosmic-white .modal-close:hover {
+  background: rgba(24, 20, 48, 0.07);
+}
+
+html.cosmic-white .dropzone {
+  background: rgba(109, 77, 242, 0.05);
+}
+
+html.cosmic-white .upload-bar {
+  background: rgba(24, 20, 48, 0.1);
+}
+
 /* --------------------------------------------------------- reduced motion */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -1985,7 +2181,26 @@ body.modal-open {
     transform: none;
   }
 
+  .bg-flood,
   #bg-canvas {
     display: none;
+  }
+
+  html.cosmic-white {
+    --bg: #06070b;
+    --bg-soft: #0a0c13;
+    --card: #0f121c;
+    --card-hover: #141927;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text: #f3f5fb;
+    --muted: #9aa3b8;
+    --muted-2: #70788d;
+    --accent: #8b6cff;
+    --accent-2: #2dd4ff;
+    --green: #3fe0a4;
+    --danger: #ff7a90;
+    --shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+    color-scheme: dark;
   }
 }
