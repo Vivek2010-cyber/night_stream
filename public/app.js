@@ -228,7 +228,13 @@ function buildCard(item, options = {}) {
   sub.textContent = options.subtitle || (item.isDir ? 'Folder' : fmtBytes(item.size));
   meta.append(name, sub);
 
-  card.append(poster, meta);
+  const action = document.createElement('span');
+  action.className = 'card-action';
+  action.textContent =
+    options.action ||
+    (item.isDir ? 'Open folder' : item.kind === 'video' || item.kind === 'audio' ? 'Play now' : 'Open file');
+
+  card.append(poster, meta, action);
   return card;
 }
 
@@ -347,6 +353,7 @@ async function renderContinue(current = null) {
     frag.append(
       buildCard(item, {
         progress: fraction,
+        action: 'Resume',
         subtitle: entry.dur ? `${fmtTime(entry.pos)} of ${fmtTime(entry.dur)}` : 'Resume',
       }),
     );

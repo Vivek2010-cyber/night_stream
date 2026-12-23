@@ -3,16 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#06070b" />
+    <meta name="theme-color" content="#ffffff" />
     <title>Sign in · Night_stream</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body class="auth">
-    <div class="page-glow" aria-hidden="true"></div>
-    <div class="bg-flood" id="bg-flood" aria-hidden="true"></div>
-    <canvas id="bg-canvas" aria-hidden="true"></canvas>
-
     <main class="auth-shell">
       <section class="auth-card" aria-labelledby="authTitle">
         <a class="brand" href="/login" aria-label="Vivek.dev — Night_stream">
@@ -27,8 +23,8 @@
 
         <p class="auth-pill"><span class="status-dot" aria-hidden="true"></span>Private media server</p>
 
-        <h1 id="authTitle">Welcome back.</h1>
-        <p class="auth-lead">Sign in to open the private library and start streaming.</p>
+        <h1 id="authTitle">Welcome back</h1>
+        <p class="auth-lead">Sign in to open your private library and start streaming.</p>
 
         <form id="loginForm" autocomplete="on">
           <label for="password">Access password</label>
@@ -36,7 +32,7 @@
             id="password"
             name="password"
             type="password"
-            placeholder="••••••••"
+            placeholder="Enter your password"
             autocomplete="current-password"
             required
             autofocus
@@ -46,21 +42,19 @@
         </form>
 
         <p class="auth-note">
-          Set <code>APP_PASSWORD</code> in your Render environment variables and restart the service if you have not
-          configured one.
+          Set <code>APP_PASSWORD</code> in your Render environment variables and restart the service if you have not configured one.
         </p>
       </section>
 
       <footer class="auth-footer">
-        <span>© <span id="year">2026</span> Vivek · Night_stream</span>
-        <span>
+        <span>© 2026 Vivek · Night_stream</span>
+        <span class="auth-footer-links">
           <a href="https://github.com/Vivek2010-cyber" target="_blank" rel="noreferrer">GitHub ↗</a>
           <a href="https://vaultwarden.moonsleep0.prod.page/#/login" target="_blank" rel="noreferrer">Vaultwarden ↗</a>
         </span>
       </footer>
     </main>
 
-    <script src="/ambient.js" defer></script>
     <script src="/login.js" defer></script>
   </body>
 </html>
