@@ -21,6 +21,9 @@ const state = {
   q: (params.get('q') || '').trim(),
 };
 let lastLibraryLoad = 0;
+let libraryRequests = 0;
+let librarySeq = 0;
+let quietRefresh = null;
 
 const els = {
   searchForm: document.getElementById('searchForm'),
@@ -291,7 +294,7 @@ function renderItems(items, context = {}) {
   els.grid.append(frag);
 }
 
-async function renderContinue(current = null) {
+async function renderContinue(current = null, seq = null) {
   const progress = readProgress();
   let entries = Object.values(progress)
     .filter((entry) => entry && entry.fsid && (entry.kind === 'video' || entry.kind === 'audio'))
@@ -317,6 +320,9 @@ async function renderContinue(current = null) {
         }
       }),
     );
+
+    // A newer refresh started while this one was checking listings.
+    if (seq !== null && seq !== librarySeq) return;
 
     let pruned = 0;
     for (const entry of entries) {
@@ -378,21 +384,61 @@ function setAccount(account) {
   }
 }
 
-async function loadLibrary({ refresh = false } = {}) {
-  skeletonGrid();
-  els.title.textContent = 'Library';
-  const data = await api(
-    `/api/library?dir=${encodeURIComponent(state.dir)}${refresh ? '&refresh=1' : ''}`,
-  );
-  state.dir = data.dir;
-  const atRoot = data.crumbs.length <= 1;
-  renderCrumbs(data.crumbs);
-  els.title.textContent = atRoot ? 'Library' : data.crumbs[data.crumbs.length - 1].name;
-  renderItems(data.items);
-  setAccount(data.account);
-  lastLibraryLoad = Date.now();
-  if (atRoot) await renderContinue(data).catch(() => {});
-  else els.continueRow.classList.add('hidden');
+async function loadLibrary({ refresh = false, quiet = false } = {}) {
+  const seq = (librarySeq += 1);
+  libraryRequests += 1;
+  if (!quiet) {
+    skeletonGrid();
+    els.title.textContent = 'Library';
+  }
+  try {
+    const data = await api(
+      `/api/library?dir=${encodeURIComponent(state.dir)}${refresh ? '&refresh=1' : ''}`,
+    );
+    // A newer load started while this one was in flight; drop the stale result.
+    if (seq !== librarySeq) return;
+    state.dir = data.dir;
+    const atRoot = data.crumbs.length <= 1;
+    renderCrumbs(data.crumbs);
+    els.title.textContent = atRoot ? 'Library' : data.crumbs[data.crumbs.length - 1].name;
+    renderItems(data.items);
+    setAccount(data.account);
+    lastLibraryLoad = Date.now();
+    if (atRoot) await renderContinue(data, seq).catch(() => {});
+    else els.continueRow.classList.add('hidden');
+  } finally {
+    libraryRequests -= 1;
+  }
+}
+
+function setRefreshBusy(busy) {
+  els.refreshBtn.classList.toggle('is-refreshing', busy);
+  els.refreshBtn.setAttribute('aria-busy', busy ? 'true' : 'false');
+  els.refreshBtn.title = busy
+    ? 'Updating library in the background…'
+    : 'Reload this folder from TeraBox';
+}
+
+// Refresh in place: keep the current grid on screen while TeraBox answers and
+// keep the last good view if the request fails. Only fresh data replaces it.
+function refreshLibraryInBackground({ force = false } = {}) {
+  if (!force && quietRefresh) return quietRefresh;
+  if (!force && libraryRequests > 0) return Promise.resolve();
+
+  const request = loadLibrary({ refresh: true, quiet: true });
+  quietRefresh = request;
+  setRefreshBusy(true);
+  request
+    .then(
+      () => {},
+      () => {},
+    )
+    .finally(() => {
+      if (quietRefresh !== request) return;
+      quietRefresh = null;
+      setRefreshBusy(false);
+    });
+  return request;
 }
 
 async function loadSearch() {
@@ -429,7 +475,8 @@ els.logoutBtn.addEventListener('click', async () => {
 els.refreshBtn.addEventListener('click', async () => {
   els.refreshBtn.disabled = true;
   try {
-    await loadLibrary({ refresh: true });
+    if (quietRefresh) await quietRefresh;
+    else await loadLibrary({ refresh: true });
     toast('Library refreshed');
   } catch (error) {
     toast(error.message);
@@ -451,7 +498,7 @@ els.clearContinue.addEventListener('click', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || state.q) return;
   if (Date.now() - lastLibraryLoad < 5000) return;
-  loadLibrary({ refresh: true }).catch(() => {});
+  refreshLibraryInBackground();
 });
 
 document.addEventListener('keydown', (event) => {
@@ -689,7 +736,7 @@ async function startUpload() {
     toast(`Uploaded ${done} file${done === 1 ? '' : 's'} to ${lastDir}`);
     els.uploadView.href = `/?dir=${encodeURIComponent(lastDir)}`;
     els.uploadView.classList.remove('hidden');
-    if (!state.q) await loadLibrary({ refresh: true }).catch(() => {});
+    if (!state.q) await refreshLibraryInBackground({ force: true }).catch(() => {});
   }
 
   setUploadStatus(
