@@ -10,7 +10,11 @@ function safeNext() {
   try {
     const url = new URL(next, location.origin);
     if (url.origin !== location.origin) return '/';
-    return `${url.pathname}${url.search}${url.hash}`;
+    const target = `${url.pathname}${url.search}${url.hash}`;
+    // URL normalization can turn a same-origin path such as /..//evil.example
+    // into a protocol-relative path //evil.example. Never return one.
+    if (!target.startsWith('/') || target.startsWith('//')) return '/';
+    return target;
   } catch {
     return '/';
   }

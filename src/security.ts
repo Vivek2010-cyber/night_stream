@@ -1,7 +1,18 @@
 import type { NextFunction, Request, Response } from 'express';
+import util from 'node:util';
 import { cfg } from './config.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Express route matching is case-insensitive and ignores a trailing slash, so
+ * security predicates must use the same canonical form or they can be bypassed
+ * with `/API/upload` or `/api/upload/`.
+ */
+export function canonicalPath(pathname: string): string {
+  const lower = pathname.toLowerCase();
+  return lower.length > 1 ? lower.replace(/\/+$/, '') || '/' : lower;
+}
 
 // Media may be redirected to a presigned URL on the fast-cache bucket origin.
 const STORAGE_ORIGIN = (() => {
@@ -53,7 +64,11 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
   }
 
   // Library metadata and session state must not be cached by proxies.
-  if (req.path.startsWith('/api/') && !/^\/api\/(stream|thumb|hls\/seg)\b/.test(req.path)) {
+  const apiPath = canonicalPath(req.path);
+  if (
+    (apiPath === '/api' || apiPath.startsWith('/api/')) &&
+    !/^\/api\/(stream|thumb|hls\/seg)(?:\/|$)/.test(apiPath)
+  ) {
     res.setHeader('Cache-Control', 'no-store');
   }
   next();
@@ -124,15 +139,48 @@ export function isValidFsid(fsid: string): boolean {
   return /^\d{1,20}$/.test(fsid);
 }
 
+const KEY_VALUE_PATTERN = String.raw`(?:'[^']*'|"[^"]*"|\[[^\]]*\]|[^\n,}]+)`;
+
 /** Strip session cookies and signed-URL tokens before logging an error. */
 export function redact(text: string): string {
-  return text
-    .replace(/(ndus=)[^;\s"']+/gi, '$1[redacted]')
-    .replace(/([?&](?:sign|token|dkey|auth|key|t)=)[^&\s"']+/gi, '$1[redacted]')
-    .replace(/([?&]x-amz-(?:signature|credential|security-token)=)[^&\s"']+/gi, '$1[redacted]')
-    .replace(/(cookie:\s*)[^\n"']+/gi, '$1[redacted]')
-    .replace(/(set-cookie:\s*)[^\n"']+/gi, '$1[redacted]')
-    .replace(/(authorization:\s*)[^\n"']+/gi, '$1[redacted]');
+  return (
+    text
+      // util.inspect() quotes keys and string values: `'set-cookie': '...'`.
+      // Run header redaction before token placeholders introduce `[redacted]`.
+      .replace(
+        new RegExp(String.raw`(['"]?(?:set-)?cookie['"]?\s*:\s*)${KEY_VALUE_PATTERN}`, 'gi'),
+        '$1[redacted]',
+      )
+      .replace(
+        new RegExp(String.raw`(['"]?authorization['"]?\s*:\s*)${KEY_VALUE_PATTERN}`, 'gi'),
+        '$1[redacted]',
+      )
+      .replace(/(ndus=)[^;\s"'&]+/gi, '$1[redacted]')
+      .replace(/(night_stream_session=)[^;\s"'&]+/gi, '$1[redacted]')
+      .replace(/([?&](?:sign|token|dkey|auth|key|t)=)[^&\s"']+/gi, '$1[redacted]')
+      .replace(/([?&]x-amz-(?:signature|credential|security-token)=)[^&\s"']+/gi, '$1[redacted]')
+  );
+}
+
+function redactLogArg(arg: unknown): unknown {
+  if (typeof arg === 'string') return redact(arg);
+  if (arg === null || typeof arg !== 'object') return arg;
+  if (arg instanceof Error) return redact(arg.stack || `${arg.name}: ${arg.message}`);
+  return redact(util.inspect(arg, { depth: 4 }));
+}
+
+/**
+ * Route every console call through redact(), including logs written directly by
+ * the upstream terabox-api package.
+ */
+export function installLogRedaction(): void {
+  const methods = ['log', 'info', 'warn', 'error', 'debug'] as const;
+  for (const method of methods) {
+    const original = console[method].bind(console);
+    console[method] = (...args: unknown[]) => {
+      original(...args.map(redactLogArg));
+    };
+  }
 }
 
 /** In-memory per-IP limiter for cheap endpoints (metadata, not media segments). */

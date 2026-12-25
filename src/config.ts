@@ -87,7 +87,9 @@ if (!mediaHosts.length) mediaHosts.push(...DEFAULT_MEDIA_HOSTS);
 
 function parseTrustProxy(value: string | undefined): number | boolean | string {
   const raw = (value ?? '').trim();
-  if (!raw) return 1; // Render / typical single reverse proxy
+  // Do not trust X-Forwarded-For unless explicitly configured: a directly
+  // exposed server would otherwise let clients spoof their rate-limit key.
+  if (!raw) return false;
   if (/^\d+$/.test(raw)) return Number(raw);
   if (raw === 'false' || raw === '0') return false;
   return raw; // e.g. "loopback" or a CIDR list

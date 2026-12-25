@@ -25,7 +25,9 @@ import {
   verifyPassword,
 } from './auth.js';
 import {
+  canonicalPath,
   csrfGuard,
+  installLogRedaction,
   isAllowedMediaUrl,
   isValidFsid,
   limitRequests,
@@ -41,6 +43,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
 const viewsDir = path.resolve(here, '../views');
 
+installLogRedaction();
 const provider: Provider = cfg.mock ? new MockProvider() : new TeraBoxProvider();
 const app = express();
 
@@ -74,28 +77,36 @@ try {
 const apiLimiter = new RateLimiter(120, 60_000);
 app.use(
   limitRequests(apiLimiter, (req) => {
-    if (!req.path.startsWith('/api/')) return false;
-    if (req.path === '/api/login') return false;
-    return !/^\/api\/(stream|thumb|hls\/seg)\b/.test(req.path);
+    const p = canonicalPath(req.path);
+    if (!p.startsWith('/api/')) return false;
+    if (p === '/api/login') return false;
+    return !/^\/api\/(stream|thumb|hls\/seg)(?:\/|$)/.test(p);
   }),
 );
 
 // Diagnostics make upstream/storage requests; keep them expensive to abuse.
 const diagLimiter = new RateLimiter(10, 60_000);
-app.use(limitRequests(diagLimiter, (req) => req.path.startsWith('/api/diag')));
+app.use(
+  limitRequests(diagLimiter, (req) => {
+    const p = canonicalPath(req.path);
+    return p === '/api/diag' || p.startsWith('/api/diag/');
+  }),
+);
 
 // Cache start/delete changes bucket state; polling with GET is unaffected.
 const cacheMutationLimiter = new RateLimiter(20, 60_000);
 app.use(
   limitRequests(
     cacheMutationLimiter,
-    (req) => req.path.startsWith('/api/cache/') && !['GET', 'HEAD'].includes(req.method),
+    (req) => canonicalPath(req.path).startsWith('/api/cache/') && !['GET', 'HEAD'].includes(req.method),
   ),
 );
 
 // Uploads hash and forward large files; cap how often one client can start one.
 const uploadLimiter = new RateLimiter(30, 10 * 60_000);
-app.use(limitRequests(uploadLimiter, (req) => req.method === 'POST' && req.path === '/api/upload'));
+app.use(
+  limitRequests(uploadLimiter, (req) => req.method === 'POST' && canonicalPath(req.path) === '/api/upload'),
+);
 
 const upload = multer({
   storage: multer.diskStorage({
@@ -583,7 +594,8 @@ app.get('/api/hls/seg', async (req, res) => {
 
 // ------------------------------------------------------------------- errors
 app.use((_req, res) => {
-  if (_req.path.startsWith('/api/')) {
+  const p = canonicalPath(_req.path);
+  if (p === '/api' || p.startsWith('/api/')) {
     res.status(404).json({ error: 'Not found' });
     return;
   }

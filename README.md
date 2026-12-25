@@ -72,7 +72,7 @@ npm start                        # http://localhost:3000
 | `UPLOAD_MAX_MB` | no | `512` | Maximum size per uploaded file, in MB (1–4096). TeraBox caps free accounts at 4 GB per file. |
 | `UPLOAD_DIR` | no | `<TERABOX_ROOT>/Community` | Remote folder where UI uploads are saved. A display name creates `<dir>/<name>/`. |
 | `PORT` | no | `3000` | Render sets this automatically. |
-| `TRUST_PROXY` | no | `1` | Number of reverse proxies in front of the app (Express `trust proxy`). Keep the default on Render; set `0` if the app is exposed directly. |
+| `TRUST_PROXY` | no | `0` | Number of reverse proxies in front of the app (Express `trust proxy`). The default trusts no forwarding headers, which is safe when Node is exposed directly. Set to `1` behind one proxy; `render.yaml` already sets `1` for Render. |
 | `MEDIA_HOSTS` | no | TeraBox domains | Comma-separated allowlist of hostnames the media proxy may fetch from. Extend it only if TeraBox starts serving from a new CDN domain. |
 | `TERABOX_STREAM_UA` | no | Chrome UA | User-Agent used for CDN requests. |
 | `HLS_QUALITY` | no | `720` | Default transcode quality (`240`–`1080`). |
@@ -217,8 +217,10 @@ How it behaves:
 What is covered out of the box:
 
 - **Sessions:** HMAC-signed `HttpOnly` cookie; the signature changes with `APP_PASSWORD`, so rotating
-  the password revokes every session. Logging out revokes the token locally. The cookie carries a
-  keyed password tag, and password comparison is constant-time and hides the length.
+  the password revokes every session. Logging out revokes the token in memory on this instance only:
+  a restart/redeploy or another instance will honour the old cookie again until its 30-day expiry, so
+  rotate `APP_PASSWORD` to revoke everything immediately. The cookie carries a keyed password tag,
+  and password comparison is constant-time and hides the length.
 - **Brute force:** per-IP login limit (10 failures / 15 min) with `Retry-After` on 429, and a general
   per-IP limit on metadata APIs. There is no global lockout, so failed guesses from one client cannot
   sign everyone else out. Media segment traffic is exempt.
@@ -233,8 +235,9 @@ What is covered out of the box:
   never contain the `ndus` cookie.
 - **Root confinement:** when `TERABOX_ROOT` is a subfolder, browsing, search results and `/api/stream`
   are limited to files inside it, so the shared password cannot expose the rest of the TeraBox account.
-- **Secrets:** the TeraBox `ndus` cookie never reaches the browser. Error logs redact cookie and
-  signed-URL values. `.env` is gitignored.
+- **Secrets:** the TeraBox `ndus` cookie never reaches the browser. All console output passes through
+  redaction for cookies, session tokens and signed-URL values (including logs from the upstream
+  TeraBox package). `.env` is gitignored.
 - **Uploads:** one file per request, size cap, random temp names in a `0700` directory, orphaned temp
   files cleaned at boot, and file names stripped of path separators/control characters.
 
@@ -246,8 +249,9 @@ Before putting this on the internet:
 3. Serve over HTTPS. Do **not** set `INSECURE_COOKIES` in production.
 4. Rotate the `ndus` cookie if it has ever been pasted into chat, a screenshot, or a ticket. It is a
    full-access credential to your TeraBox account.
-5. Keep `TRUST_PROXY=1` on Render (one proxy). Set it to `0` if you expose Node directly, otherwise a
-   client can spoof `X-Forwarded-For` and dodge the login limiter.
+5. Set `TRUST_PROXY` to match your topology. It defaults to `0` (trust no forwarding headers), which
+   is right when Node is exposed directly. Behind one reverse proxy (Render's blueprint does this),
+   set `TRUST_PROXY=1`; otherwise spoofed `X-Forwarded-For` values can dodge the per-IP limiters.
 6. Run `npm audit` after dependency updates; the app ships no client-side third-party code.
 
 See [SECURITY.md](SECURITY.md) for the threat model and reporting guidance.

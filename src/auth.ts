@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
 import { cfg } from './config.js';
+import { canonicalPath } from './security.js';
 
 const COOKIE_NAME = 'night_stream_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -99,20 +100,23 @@ export function clearSession(req: Request, res: Response): void {
   const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
   if (token) {
     const exp = Number(token.split('.')[1]);
-    // Bound the revocation list even if someone loops login/logout.
+    const fingerprint = tokenFingerprint(token);
+    // Bound the revocation list even if someone loops login/logout. Expired
+    // entries are pruned first; only as a last resort drop the oldest active
+    // entry, and say so instead of silently un-revoking a token.
     if (revoked.size >= 50_000) {
       const now = Date.now();
       for (const [key, until] of revoked) {
         if (until <= now) revoked.delete(key);
-        if (revoked.size < 50_000) break;
       }
-      if (revoked.size >= 50_000) {
+      if (revoked.size >= 50_000 && !revoked.has(fingerprint)) {
+        console.warn('[auth] revocation map is full; dropping the oldest unexpired logout entry');
         const oldest = revoked.keys().next().value;
         if (oldest !== undefined) revoked.delete(oldest);
       }
     }
     revoked.set(
-      tokenFingerprint(token),
+      fingerprint,
       Number.isFinite(exp) && exp > Date.now() ? exp : Date.now() + SESSION_TTL_MS,
     );
   }
@@ -129,7 +133,8 @@ export function requireAuth(req: Request, res: Response, next: () => void): void
     next();
     return;
   }
-  if (req.path.startsWith('/api/')) {
+  const apiPath = canonicalPath(req.path);
+  if (apiPath === '/api' || apiPath.startsWith('/api/')) {
     res.status(401).json({ error: 'Not signed in' });
     return;
   }

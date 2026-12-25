@@ -23,14 +23,15 @@ Not protected against:
 
 | Area | Control |
 | --- | --- |
-| Auth | HMAC-signed HttpOnly cookie, `SameSite=Lax`, `Secure` on HTTPS, 30-day expiry, bound to `APP_PASSWORD`; logout revokes the token locally; rate-limit and revocation maps are bounded in memory |
+| Auth | HMAC-signed HttpOnly cookie, `SameSite=Lax`, `Secure` on HTTPS, 30-day expiry, bound to `APP_PASSWORD`; logout revocation and rate-limit maps are bounded in memory. Logout revocation is per-instance only: it is lost on restart/redeploy and not shared across instances, so rotate `APP_PASSWORD` to revoke every session immediately. Expired revocations are pruned; at the 50,000-entry cap the oldest active entry is dropped with a warning |
 | Passwords | Constant-time comparison over SHA-256 digests (no length leak); 10 failures / 15 min per IP, no global lockout. The cookie carries a **keyed** password tag, not a raw password hash |
 | CSRF | SameSite cookie + required, validated Origin / `Sec-Fetch-Site` on `POST`/`PUT`/`PATCH`/`DELETE` (fails closed when both are absent) |
+| Routing | Rate-limit, `no-store`, auth-gating and API-404 path predicates use the same case-insensitive, trailing-slash-insensitive canonical path as Express route matching |
 | XSS | Strict CSP, no inline scripts, vendored hls.js, `textContent` for user data, HTML/SVG downloads forced to `attachment`, cached copies stored only with safe media content types |
 | SSRF | Media/thumbnail/segment proxy host allowlist, HTTPS-only, checked on every redirect hop with automatic redirects disabled; 30 s header timeout; TeraBox upload host restricted to the allowlist origin; `ndus` cookie only sent to TeraBox hosts |
 | Root confinement | Browsing, search and streaming stay under `TERABOX_ROOT`; with a subfolder root, streams require an fs_id already exposed in that root (root `/` exposes the whole account) |
 | Headers | CSP, HSTS on HTTPS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, CORP/COOP; thumbnails and cached media marked `private` |
-| Secrets | `ndus` stays server-side; logs redact cookies and signed-URL tokens; `.env` gitignored; storage diagnostics return only presence booleans and a bucket-check status, never bucket/endpoint identifiers |
+| Secrets | `ndus` stays server-side; all console output is redacted for cookies, session tokens and signed-URL values before logging; `.env` gitignored; storage diagnostics return only presence booleans and a bucket-check status, never bucket/endpoint identifiers |
 | Uploads | One file per request, configurable size cap, sanitized names, random temp names, `0700` temp dir, boot cleanup, per-IP rate limit; stored multipart state validated before use |
 | Abuse | Per-IP limits on metadata APIs, diagnostics, cache mutations and uploads; at most 2 concurrent background cache copies with bounded job tables; cache starts are idempotent per fs_id and identical content under different fs_ids shares one content-addressed object; limiter memory is capped |
 
@@ -39,7 +40,7 @@ Not protected against:
 - [ ] Long, unique `APP_PASSWORD` (12+ characters).
 - [ ] `SESSION_SECRET` set to a 64-hex-character random value.
 - [ ] HTTPS only; `INSECURE_COOKIES` unset.
-- [ ] `TRUST_PROXY` matches the number of proxies (default `1` on Render).
+- [ ] `TRUST_PROXY` matches the topology: default `0` for direct exposure, `1` on Render (`render.yaml` sets it).
 - [ ] Fresh `ndus` cookie if the old one was ever exposed.
 - [ ] `npm audit` clean after dependency updates.
 

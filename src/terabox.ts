@@ -557,16 +557,22 @@ export class TeraBoxProvider implements Provider {
 
   /** TeraBox hands out a regional upload host (c-all.<domain> may reject with 403). */
   private async refreshUploadHost(): Promise<void> {
+    // The upstream getUploadHost() mutates params.uhost before returning, so
+    // remember the last good host and restore it unless the new one passes the
+    // allowlist check. Otherwise a bad response would leave a cookie-stealing
+    // upload origin in place despite the warning below.
+    const previous = this.app.params.uhost;
     try {
       const res = await withRetry('upload host', () => this.app.getUploadHost(), 2);
       const host = typeof res?.host === 'string' ? res.host.trim().toLowerCase() : '';
       // The upload host is used for authenticated chunk uploads; only accept a
       // TeraBox-hosted origin, never an arbitrary address from the response.
+      let origin = '';
       if (host) {
         try {
-          const origin = new URL(`https://${host}`).origin;
-          if (isAllowedMediaUrl(`${origin}/`)) {
-            this.app.params.uhost = origin;
+          const candidate = new URL(`https://${host}`).origin;
+          if (isAllowedMediaUrl(`${candidate}/`)) {
+            origin = candidate;
           } else {
             console.warn('[terabox] ignoring upload host outside the TeraBox allowlist');
           }
@@ -574,7 +580,9 @@ export class TeraBoxProvider implements Provider {
           console.warn('[terabox] ignoring malformed upload host');
         }
       }
+      this.app.params.uhost = origin || previous;
     } catch (error) {
+      this.app.params.uhost = previous;
       console.warn('[terabox] could not refresh upload host:', (error as Error)?.message ?? error);
     }
   }
