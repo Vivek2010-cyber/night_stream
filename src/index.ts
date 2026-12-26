@@ -11,7 +11,7 @@ import multer from 'multer';
 
 import { cfg } from './config.js';
 import { MockProvider } from './mock.js';
-import { TeraBoxProvider, joinPath, kindFor, normalizeDir } from './terabox.js';
+import { TeraBoxProvider, joinPath, kindFor, normalizeDir, uniqueFileName } from './terabox.js';
 import type { MediaItem, Provider } from './provider.js';
 import {
   clearSession,
@@ -38,6 +38,22 @@ import {
 import { probeMedia, rewritePlaylist, streamHlsAsset, streamMedia, streamThumb } from './stream.js';
 import * as storage from './storage.js';
 import { canStartCopy, getStatus, removeCached, startCopy } from './mirror.js';
+import {
+  abortManagedUpload,
+  completeManagedUpload,
+  createUploadPlan,
+  getManaged,
+  hiddenRemotePaths,
+  listManagedActive,
+  managedConfigState,
+  managedEnabled,
+  mergeManagedListing,
+  presignManagedDownload,
+  presignUploadPart,
+  searchManaged,
+  startManagedSweeper,
+  touchManaged,
+} from './managed.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
@@ -105,7 +121,23 @@ app.use(
 // Uploads hash and forward large files; cap how often one client can start one.
 const uploadLimiter = new RateLimiter(30, 10 * 60_000);
 app.use(
-  limitRequests(uploadLimiter, (req) => req.method === 'POST' && canonicalPath(req.path) === '/api/upload'),
+  limitRequests(
+    uploadLimiter,
+    (req) =>
+      req.method === 'POST' &&
+      ['/api/upload', '/api/upload/plan', '/api/upload/complete', '/api/upload/abort'].includes(
+        canonicalPath(req.path),
+      ),
+  ),
+);
+
+// A 4 GB multipart upload at 8 MB parts needs ~512 presigned part URLs.
+const uploadPartLimiter = new RateLimiter(3000, 10 * 60_000);
+app.use(
+  limitRequests(
+    uploadPartLimiter,
+    (req) => req.method === 'POST' && canonicalPath(req.path) === '/api/upload/part-url',
+  ),
 );
 
 const upload = multer({
@@ -349,18 +381,40 @@ app.get('/api/library', async (req, res) => {
   // The UI sends refresh=1 after uploads or when the tab regains focus, so a
   // file deleted in the TeraBox app disappears without waiting for the cache.
   if (req.query.refresh === '1') provider.invalidate?.(dir);
-  const [listed, account] = await Promise.all([
-    provider.list(dir),
+  const managedPromise = listManagedActive().catch(() => []);
+  const listedPromise = provider.list(dir).catch(async (error) => {
+    // A folder created only by uploader names in B2/S3 may not exist in
+    // TeraBox yet. Show its managed files instead of failing the whole page.
+    const managed = await managedPromise;
+    const prefix = dir === '/' ? '/' : `${dir}/`;
+    if (managed.some((meta) => meta.status !== 'uploading' && meta.path.startsWith(prefix))) {
+      return [];
+    }
+    throw error;
+  });
+  const [listed, account, managed, hidden] = await Promise.all([
+    listedPromise,
     provider.account().catch(() => null),
+    managedPromise,
+    hiddenRemotePaths().catch(() => new Set<string>()),
   ]);
-  const items = listed.filter((item) => withinLibrary(item.path));
+  const managedIds = new Set(managed.map((meta) => meta.id));
+  const visibleListed = listed.filter((item) => !hidden.has(item.path));
+  const items = mergeManagedListing(visibleListed, managed, dir).filter((item) =>
+    withinLibrary(item.path),
+  );
   res.json({ dir, crumbs: crumbsFor(dir), items: items.map(toDto), account });
 
   // Warm download links for the first few playable items so pressing play does
   // not wait on a TeraBox API round trip. Cached links make repeat loads free.
   if (cfg.prefetchDlinks > 0 && provider.prefetchDlink) {
     const ids = items
-      .filter((item) => !item.isDir && (item.kind === 'video' || item.kind === 'audio'))
+      .filter(
+        (item) =>
+          !item.isDir &&
+          !managedIds.has(item.id) &&
+          (item.kind === 'video' || item.kind === 'audio'),
+      )
       .slice(0, cfg.prefetchDlinks)
       .map((item) => item.id);
     void Promise.allSettled(ids.map((id) => provider.prefetchDlink!(id)));
@@ -373,7 +427,17 @@ app.get('/api/search', async (req, res) => {
     res.json({ q: '', items: [] });
     return;
   }
-  const items = (await provider.search(term)).filter((item) => withinLibrary(item.path));
+  const [listed, managed, hidden] = await Promise.all([
+    provider.search(term),
+    searchManaged(term).catch(() => []),
+    hiddenRemotePaths().catch(() => new Set<string>()),
+  ]);
+  const seen = new Set<string>();
+  const items = [...listed.filter((item) => !hidden.has(item.path)), ...managed].filter((item) => {
+    if (!withinLibrary(item.path) || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
   res.json({ q: term, items: items.map(toDto) });
 });
 
@@ -410,7 +474,7 @@ app.get('/api/diag/storage', async (_req, res) => {
   const config = storage.storageConfigState();
   const check = await storage.checkStorage();
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ...config, check });
+  res.json({ ...config, check, managed: managedConfigState() });
 });
 
 app.get('/api/cache/:fsid', async (req, res) => {
@@ -448,7 +512,103 @@ app.get('/api/upload/info', (_req, res) => {
     maxMB: cfg.uploadMaxMB,
     maxBytes: cfg.uploadMaxBytes,
     dir: cfg.uploadDir,
+    managed: managedEnabled,
+    smallMaxBytes: cfg.smallB2MaxBytes,
+    hotMaxBytes: cfg.hotB2MaxBytes,
   });
+});
+
+function uploadRouteDir(rawUploader: unknown): { uploader: string; remoteDir: string } {
+  const uploader = cleanUploader(rawUploader);
+  const remoteDir = uploader ? joinPath(cfg.uploadDir, uploader) : cfg.uploadDir;
+  return { uploader, remoteDir };
+}
+
+/**
+ * Avoid colliding with an existing TeraBox item or another staged upload in
+ * the same folder, so moving it later keeps the exact visible name/path.
+ */
+async function uniqueUploadName(rawName: string, remoteDir: string): Promise<string> {
+  const name = safeFileName(rawName);
+  const dir = normalizeDir(remoteDir);
+  const [listed, managed] = await Promise.all([
+    provider.list(dir).catch(() => [] as MediaItem[]),
+    listManagedActive().catch(() => []),
+  ]);
+  const existing = new Set<string>();
+  for (const item of listed) existing.add(item.name.toLowerCase());
+  for (const meta of managed) {
+    if (normalizeDir(meta.dir) === dir) existing.add(meta.name.toLowerCase());
+  }
+  return uniqueFileName(name, existing);
+}
+
+// Step 1 of a direct-to-bucket upload: decide B2 / S3 / TeraBox and create
+// the multipart upload. No file bytes pass through Render.
+app.post('/api/upload/plan', async (req, res) => {
+  const rawName = typeof req.body?.name === 'string' ? req.body.name : '';
+  const size = Number(req.body?.size);
+  const { uploader, remoteDir } = uploadRouteDir(req.body?.uploader);
+  const name = await uniqueUploadName(rawName, remoteDir);
+  const plan = await createUploadPlan({ name, size, uploader, remoteDir });
+  if (plan.mode === 'unavailable') throw new HttpError(503, plan.error);
+  if (plan.mode === 'terabox' && !uploadEnabled) {
+    throw new HttpError(501, 'Uploads are not available on this server');
+  }
+  res.json(plan);
+});
+
+app.post('/api/upload/part-url', async (req, res) => {
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  const partNumber = Number(req.body?.partNumber);
+  if (!isValidFsid(id)) throw new HttpError(400, 'Invalid upload id');
+  if (!Number.isSafeInteger(partNumber) || partNumber < 1) {
+    throw new HttpError(400, 'Invalid part number');
+  }
+  try {
+    res.json(await presignUploadPart(id, partNumber));
+  } catch (error) {
+    throw new HttpError(409, error instanceof Error ? error.message : 'Upload not active');
+  }
+});
+
+app.post('/api/upload/complete', async (req, res) => {
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (!isValidFsid(id)) throw new HttpError(400, 'Invalid upload id');
+  try {
+    const meta = await completeManagedUpload(id, req.body?.parts);
+    const item: MediaItem = {
+      id: meta.id,
+      name: meta.name,
+      path: meta.path,
+      isDir: false,
+      size: meta.size,
+      mtime: Math.floor(meta.uploadedAt / 1000),
+      kind: meta.kind,
+    };
+    res.status(201).json({
+      ok: true,
+      dir: meta.dir,
+      uploader: meta.uploader,
+      storage: meta.tier,
+      item: toDto(item),
+    });
+  } catch (error) {
+    throw new HttpError(409, error instanceof Error ? error.message : 'Could not finish upload');
+  }
+});
+
+app.post('/api/upload/abort', async (req, res) => {
+  const id = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (!isValidFsid(id)) throw new HttpError(400, 'Invalid upload id');
+  try {
+    const removed = await abortManagedUpload(id);
+    if (!removed) throw new HttpError(404, 'Upload not found');
+    res.json({ ok: true });
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(409, error instanceof Error ? error.message : 'Could not cancel upload');
+  }
 });
 
 app.post(
@@ -477,7 +637,10 @@ app.post(
     try {
       const uploader = cleanUploader(req.body?.uploader);
       const remoteDir = uploader ? joinPath(cfg.uploadDir, uploader) : cfg.uploadDir;
-      const fileName = safeFileName(decodeOriginalName(req.file.originalname));
+      const requestedName = typeof req.body?.name === 'string' ? req.body.name : '';
+      const fileName = safeFileName(
+        decodeOriginalName(requestedName || req.file.originalname),
+      );
       const result = await provider.upload(tempPath, fileName, remoteDir);
 
       if (!result.id) {
@@ -510,6 +673,38 @@ app.get('/api/thumb', async (req, res) => {
   }
   await streamThumb(res, url);
 });
+
+async function serveManagedMedia(req: Request, res: Response, fsid: string): Promise<boolean> {
+  const meta = await getManaged(fsid);
+  if (!meta) return false;
+  if (!withinLibrary(meta.path)) throw new HttpError(404, 'File not found');
+
+  if (meta.status === 'moved' && meta.sourceDeleted !== false) {
+    // TeraBox renamed the physical file on a name collision; keep the original
+    // visible library entry/id and proxy the renamed TeraBox object.
+    let remoteId = meta.remoteId;
+    if (!remoteId) {
+      const listed = await provider.list(meta.dir).catch(() => [] as MediaItem[]);
+      remoteId = listed.find((item) => !item.isDir && item.path === meta.remotePath)?.id;
+    }
+    if (!remoteId) throw new HttpError(404, 'File not found');
+    if (req.method === 'GET' || req.method === 'HEAD') void touchManaged(fsid).catch(() => {});
+    await streamMedia(req, res, provider, remoteId);
+    return true;
+  }
+
+  const download = req.query.dl === '1';
+  const name = typeof req.query.name === 'string' ? req.query.name : undefined;
+  const url = await presignManagedDownload(
+    fsid,
+    download ? { downloadName: name ?? meta.name } : {},
+  );
+  if (!url) throw new HttpError(404, 'File not found');
+  if (req.method === 'GET') void touchManaged(fsid).catch(() => {});
+  res.setHeader('Cache-Control', 'no-store');
+  res.redirect(302, url);
+  return true;
+}
 
 async function serveMedia(req: Request, res: Response, fsid: string): Promise<void> {
   // Fast cache (S3-compatible bucket): if a complete copy exists, send the
@@ -544,6 +739,7 @@ app.get('/api/stream/:fsid', async (req, res) => {
     res.status(400).json({ error: 'Invalid file id' });
     return;
   }
+  if (await serveManagedMedia(req, res, fsid)) return;
   if (!isStreamable(fsid)) {
     res.status(404).json({ error: 'File not found' });
     return;
@@ -557,6 +753,7 @@ app.head('/api/stream/:fsid', async (req, res) => {
     res.status(400).end();
     return;
   }
+  if (await serveManagedMedia(req, res, fsid)) return;
   if (!isStreamable(fsid)) {
     res.status(404).end();
     return;
@@ -643,6 +840,10 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 const server = app.listen(cfg.port, cfg.host, () => {
   console.log(`Night_stream listening on http://${cfg.host}:${cfg.port} (${provider.name} provider)`);
   if (cfg.mock) console.log('Mock mode: run `npm run fixtures` if videos fail to load.');
+  if (managedEnabled) {
+    if (provider.uploadFromSource) startManagedSweeper(provider);
+    else console.warn('[managed] staging is configured, but this provider cannot upload to TeraBox');
+  }
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

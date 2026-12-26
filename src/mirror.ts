@@ -154,7 +154,7 @@ async function probeSource(provider: Provider, fsid: string, name?: string): Pro
  * PDF, unknown upstream types) is cached as octet-stream so a presigned URL
  * can never render an executable document on the storage origin.
  */
-function safeStoredContentType(value: string | undefined): string | undefined {
+export function safeStoredContentType(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const type = value.split(';')[0].trim().toLowerCase();
   if (/^(video|audio)\/[\w.+-]+$/.test(type)) return type;

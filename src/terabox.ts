@@ -5,7 +5,14 @@ import CRC32 from 'crc-32';
 import { cfg } from './config.js';
 import { SingleFlight, TtlCache } from './cache.js';
 import { isAllowedMediaUrl } from './security.js';
-import type { AccountInfo, Kind, MediaItem, Provider, UploadResult } from './provider.js';
+import type {
+  AccountInfo,
+  Kind,
+  MediaItem,
+  Provider,
+  UploadResult,
+  UploadSource,
+} from './provider.js';
 
 const VIDEO_EXT = new Set([
   'mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'ts', 'm2ts', 'flv', 'wmv', 'mpg', 'mpeg', '3gp', 'ogv',
@@ -172,47 +179,60 @@ interface FileHashes {
   chunks: string[];
 }
 
+/** Local file as a byte-range source (legacy direct upload path). */
+export function localFileSource(filePath: string, size: number): UploadSource {
+  return {
+    size,
+    async read(start: number, length: number): Promise<Buffer> {
+      if (length <= 0) return Buffer.alloc(0);
+      const handle = await fs.promises.open(filePath, 'r');
+      try {
+        const buffer = Buffer.allocUnsafe(length);
+        let total = 0;
+        while (total < length) {
+          const { bytesRead } = await handle.read(buffer, total, length - total, start + total);
+          if (bytesRead <= 0) break;
+          total += bytesRead;
+        }
+        return buffer.subarray(0, total);
+      } finally {
+        await handle.close();
+      }
+    },
+  };
+}
+
 /** TeraBox needs MD5s for the whole file, the first 256 KB, every chunk, and a CRC-32. */
-async function hashFile(filePath: string): Promise<FileHashes> {
+export async function hashUploadSource(source: UploadSource): Promise<FileHashes> {
+  if (!Number.isSafeInteger(source.size) || source.size <= 0) {
+    throw new Error('Cannot upload an empty file');
+  }
+
   const fileHash = crypto.createHash('md5');
   const sliceHash = crypto.createHash('md5');
-  let chunkHash = crypto.createHash('md5');
   const chunks: string[] = [];
 
   let crc = 0;
-  let chunkBytes = 0;
   let sliceBytes = 0;
 
-  const stream = fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 });
-  for await (const raw of stream) {
-    const data = raw as Buffer;
+  for (let offset = 0; offset < source.size; offset += UPLOAD_CHUNK_SIZE) {
+    const length = Math.min(UPLOAD_CHUNK_SIZE, source.size - offset);
+    const data = await source.read(offset, length);
+    if (data.length !== length) {
+      throw new Error('The uploaded file changed while it was being read');
+    }
+
     fileHash.update(data);
     crc = CRC32.buf(data, crc);
+    chunks.push(crypto.createHash('md5').update(data).digest('hex'));
 
-    let offset = 0;
-    while (offset < data.length) {
-      const room = UPLOAD_CHUNK_SIZE - chunkBytes;
-      const take = Math.min(room, data.length - offset);
-      const part = data.subarray(offset, offset + take);
-      chunkHash.update(part);
-
-      if (sliceBytes < HASH_SLICE_SIZE) {
-        const slicePart = part.subarray(0, Math.min(part.length, HASH_SLICE_SIZE - sliceBytes));
-        sliceHash.update(slicePart);
-        sliceBytes += slicePart.length;
-      }
-
-      offset += take;
-      chunkBytes += take;
-      if (chunkBytes === UPLOAD_CHUNK_SIZE) {
-        chunks.push(chunkHash.digest('hex'));
-        chunkHash = crypto.createHash('md5');
-        chunkBytes = 0;
-      }
+    if (sliceBytes < HASH_SLICE_SIZE) {
+      const slicePart = data.subarray(0, Math.min(data.length, HASH_SLICE_SIZE - sliceBytes));
+      sliceHash.update(slicePart);
+      sliceBytes += slicePart.length;
     }
   }
 
-  if (chunkBytes > 0) chunks.push(chunkHash.digest('hex'));
   if (!chunks.length) throw new Error('Cannot upload an empty file');
 
   return {
@@ -232,7 +252,7 @@ function cleanFileName(name: string): string {
   return cleaned || 'upload';
 }
 
-function uniqueName(name: string, existing: Set<string>): string {
+export function uniqueFileName(name: string, existing: Set<string>): string {
   if (!existing.has(name.toLowerCase())) return name;
 
   const dot = name.lastIndexOf('.');
@@ -590,14 +610,23 @@ export class TeraBoxProvider implements Provider {
   async upload(filePath: string, fileName: string, remoteDir: string): Promise<UploadResult> {
     const stat = await fs.promises.stat(filePath);
     if (!stat.isFile() || stat.size <= 0) throw new Error('Cannot upload an empty file');
+    return this.uploadFromSource(localFileSource(filePath, stat.size), fileName, remoteDir);
+  }
+
+  async uploadFromSource(
+    source: UploadSource,
+    fileName: string,
+    remoteDir: string,
+  ): Promise<UploadResult> {
+    const size = source.size;
+    if (!Number.isSafeInteger(size) || size <= 0) throw new Error('Cannot upload an empty file');
 
     const dir = normalizeDir(remoteDir);
     await this.ensureDir(dir);
 
     const existing = new Set((await this.list(dir)).map((item) => item.name.toLowerCase()));
-    const file = uniqueName(cleanFileName(fileName), existing);
-    const size = stat.size;
-    const hash = await hashFile(filePath);
+    const file = uniqueFileName(cleanFileName(fileName), existing);
+    const hash = await hashUploadSource(source);
 
     const data: any = {
       remote_dir: dir,
@@ -619,65 +648,62 @@ export class TeraBoxProvider implements Provider {
       if (!uploadId) throw new Error('TeraBox did not return an upload id');
       await this.refreshUploadHost();
 
-      const handle = await fs.promises.open(filePath, 'r');
-      try {
-        let next = 0;
-        const worker = async () => {
-          while (next < hash.chunks.length) {
-            const index = next;
-            next += 1;
+      let next = 0;
+      const worker = async () => {
+        while (next < hash.chunks.length) {
+          const index = next;
+          next += 1;
 
-            const start = index * UPLOAD_CHUNK_SIZE;
-            const length = Math.min(UPLOAD_CHUNK_SIZE, size - start);
-            const buffer = Buffer.allocUnsafe(length);
-            await handle.read(buffer, 0, length, start);
-
-            const expected = hash.chunks[index];
-            const actual = crypto.createHash('md5').update(buffer).digest('hex');
-            if (actual !== expected) throw new Error('The uploaded file changed while it was being read');
-
-            let lastError: unknown;
-            let hostRefreshed = false;
-            for (let attempt = 0; attempt < UPLOAD_RETRIES; attempt += 1) {
-              try {
-                const res = await this.app.uploadChunk(
-                  data,
-                  index,
-                  new Blob([buffer], { type: 'application/octet-stream' }),
-                );
-                if (res?.md5 && res.md5 !== expected) {
-                  throw new Error(`TeraBox rejected chunk ${index + 1} (checksum mismatch)`);
-                }
-                lastError = undefined;
-                break;
-              } catch (error) {
-                lastError = error;
-                if (attempt === UPLOAD_RETRIES - 1) break;
-
-                const forbidden = /Status: 403/.test(String((error as Error)?.message));
-                const retriable =
-                  isTransient(error) || forbidden || Boolean((error as any)?.data?.error_code);
-                if (!retriable) break;
-
-                if (forbidden && !hostRefreshed) {
-                  hostRefreshed = true;
-                  await this.refreshUploadHost();
-                }
-                await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
-              }
-            }
-            if (lastError) throw lastError;
+          const start = index * UPLOAD_CHUNK_SIZE;
+          const length = Math.min(UPLOAD_CHUNK_SIZE, size - start);
+          const buffer = await source.read(start, length);
+          if (buffer.length !== length) {
+            throw new Error('The uploaded file changed while it was being read');
           }
-        };
 
-        const workers = Array.from(
-          { length: Math.min(UPLOAD_CONCURRENCY, hash.chunks.length) },
-          () => worker(),
-        );
-        await Promise.all(workers);
-      } finally {
-        await handle.close();
-      }
+          const expected = hash.chunks[index];
+          const actual = crypto.createHash('md5').update(buffer).digest('hex');
+          if (actual !== expected) throw new Error('The uploaded file changed while it was being read');
+
+          let lastError: unknown;
+          let hostRefreshed = false;
+          for (let attempt = 0; attempt < UPLOAD_RETRIES; attempt += 1) {
+            try {
+              const res = await this.app.uploadChunk(
+                data,
+                index,
+                new Blob([buffer], { type: 'application/octet-stream' }),
+              );
+              if (res?.md5 && res.md5 !== expected) {
+                throw new Error(`TeraBox rejected chunk ${index + 1} (checksum mismatch)`);
+              }
+              lastError = undefined;
+              break;
+            } catch (error) {
+              lastError = error;
+              if (attempt === UPLOAD_RETRIES - 1) break;
+
+              const forbidden = /Status: 403/.test(String((error as Error)?.message));
+              const retriable =
+                isTransient(error) || forbidden || Boolean((error as any)?.data?.error_code);
+              if (!retriable) break;
+
+              if (forbidden && !hostRefreshed) {
+                hostRefreshed = true;
+                await this.refreshUploadHost();
+              }
+              await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+            }
+          }
+          if (lastError) throw lastError;
+        }
+      };
+
+      const workers = Array.from(
+        { length: Math.min(UPLOAD_CONCURRENCY, hash.chunks.length) },
+        () => worker(),
+      );
+      await Promise.all(workers);
     }
 
     const created = await withRetry('create file', () => this.app.createFile(data));

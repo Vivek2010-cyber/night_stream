@@ -31,9 +31,10 @@ Not protected against:
 | SSRF | Media/thumbnail/segment proxy host allowlist, HTTPS-only, checked on every redirect hop with automatic redirects disabled; 30 s header timeout; TeraBox upload host restricted to the allowlist origin; `ndus` cookie only sent to TeraBox hosts |
 | Root confinement | Browsing, search and streaming stay under `TERABOX_ROOT`; with a subfolder root, streams require an fs_id already exposed in that root (root `/` exposes the whole account) |
 | Headers | CSP, HSTS on HTTPS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, CORP/COOP; thumbnails and cached media marked `private` |
-| Secrets | `ndus` stays server-side; all console output is redacted for cookies, session tokens and signed-URL values before logging; `.env` gitignored; storage diagnostics return only presence booleans and a bucket-check status, never bucket/endpoint identifiers |
-| Uploads | One file per request, configurable size cap, sanitized names, random temp names, `0700` temp dir, boot cleanup, per-IP rate limit; stored multipart state validated before use |
-| Abuse | Per-IP limits on metadata APIs, diagnostics, cache mutations and uploads; at most 2 concurrent background cache copies with bounded job tables; cache starts are idempotent per fs_id and identical content under different fs_ids shares one content-addressed object; limiter memory is capped |
+| Secrets | `ndus` stays server-side; all console output is redacted for cookies, session tokens and signed-URL values before logging; `.env` gitignored; storage diagnostics return only presence booleans, thresholds, a non-secret region and a bucket-check status, never keys or bucket names |
+| Uploads | One file per request, configurable size cap (4 GB), sanitized names, random temp names, `0700` temp dir, boot cleanup, per-IP rate limits; multipart state validated before use. Managed tiers use short-lived presigned part URLs (15 min) with the bucket CORS limited to the app origin; keys stay server-side; final object size is checked against the declared size |
+| Tiered storage / sweeper | B2/S3 prefixes for small/hot/staged objects and metadata are separate from the cache prefix so cache eviction cannot delete them. Local metadata and bucket listings are validated (numeric ids, confined paths/names, allowed statuses) before use. Idle moves upload to TeraBox, verify the reported size, persist the moved state, then delete the source; failures keep the source and retry. Post-upload delete cleanup never re-uploads. TeraBox-renamed aliases remain inside `TERABOX_ROOT` and stream through the provider allowlist/proxy |
+| Abuse | Per-IP limits on metadata APIs, diagnostics, cache mutations and uploads (parts have a higher cap for 4 GB files); at most 2 concurrent background cache copies with bounded job tables; cache starts are idempotent per fs_id and identical content under different fs_ids shares one content-addressed object; limiter and missing-id lookup memory are capped |
 
 ## Deployment checklist
 
@@ -41,6 +42,7 @@ Not protected against:
 - [ ] `SESSION_SECRET` set to a 64-hex-character random value.
 - [ ] HTTPS only; `INSECURE_COOKIES` unset.
 - [ ] `TRUST_PROXY` matches the topology: default `0` for direct exposure, `1` on Render (`render.yaml` sets it).
+- [ ] B2 cache/hot bucket and S3 staging bucket are private with public access blocked; bucket CORS allows only the app origin (plus localhost for dev) and exposes `ETag`; staging IAM key is limited to that bucket.
 - [ ] Fresh `ndus` cookie if the old one was ever exposed.
 - [ ] `npm audit` clean after dependency updates.
 

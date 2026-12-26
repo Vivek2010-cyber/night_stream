@@ -645,7 +645,107 @@ function addFiles(fileList) {
   if (added) refreshStartState();
 }
 
-function uploadOne(entry) {
+function apiJson(path, payload, extra = {}) {
+  return api(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+    ...extra,
+  });
+}
+
+function uploadPart(url, blob, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) onProgress(event.loaded);
+    });
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        // CompleteMultipartUpload needs the ETag; the bucket CORS config must
+        // expose this response header to the app origin.
+        const etag = xhr.getResponseHeader('ETag');
+        if (!etag) {
+          reject(new Error('Storage did not return an ETag (expose ETag in bucket CORS)'));
+          return;
+        }
+        resolve(etag);
+      } else {
+        reject(new Error(`Storage upload failed (${xhr.status})`));
+      }
+    });
+    xhr.addEventListener('error', () =>
+      reject(new Error('Network error uploading to storage (check bucket CORS)')),
+    );
+    xhr.addEventListener('abort', () => reject(new Error('Upload cancelled')));
+    xhr.send(blob);
+  });
+}
+
+async function directUpload(entry, plan) {
+  const { id, partSize } = plan;
+  const totalParts = Math.ceil(entry.file.size / partSize);
+  const etags = new Array(totalParts);
+  const loaded = new Array(totalParts).fill(0);
+  const label = plan.mode === 's3' ? 'S3 staging' : 'B2';
+  let nextPart = 0;
+  let firstError = null;
+
+  const refreshProgress = () => {
+    const bytes = loaded.reduce((sum, value) => sum + value, 0);
+    entry.progress = Math.min(0.99, bytes / entry.file.size);
+    entry.message = `Uploading to ${label}…`;
+    updateRow(entry);
+  };
+
+  const worker = async () => {
+    while (!firstError) {
+      const index = nextPart;
+      nextPart += 1;
+      if (index >= totalParts) return;
+
+      const partNumber = index + 1;
+      const start = index * partSize;
+      const end = Math.min(entry.file.size, start + partSize);
+      const blob = entry.file.slice(start, end);
+      try {
+        const part = await apiJson('/api/upload/part-url', { id, partNumber });
+        const etag = await uploadPart(part.url, blob, (bytes) => {
+          loaded[index] = Math.min(end - start, bytes);
+          refreshProgress();
+        });
+        loaded[index] = end - start;
+        etags[index] = { PartNumber: partNumber, ETag: etag };
+        refreshProgress();
+      } catch (error) {
+        firstError = error;
+        return;
+      }
+    }
+  };
+
+  try {
+    refreshProgress();
+    const workers = Array.from({ length: Math.min(3, totalParts) }, () => worker());
+    await Promise.all(workers);
+    if (firstError) throw firstError;
+
+    entry.progress = 0.99;
+    entry.message = 'Finalizing upload…';
+    updateRow(entry);
+    return await apiJson('/api/upload/complete', { id, parts: etags });
+  } catch (error) {
+    try {
+      await apiJson('/api/upload/abort', { id }, { keepalive: true });
+    } catch {
+      /* best effort cleanup */
+    }
+    throw error;
+  }
+}
+
+function uploadToTeraBox(entry, uploader, name) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/upload');
@@ -654,7 +754,7 @@ function uploadOne(entry) {
     xhr.upload.addEventListener('progress', (event) => {
       if (!event.lengthComputable) return;
       entry.progress = Math.min(0.99, event.loaded / event.total);
-      entry.message = entry.progress >= 0.99 ? 'Saving to TeraBox…' : 'Uploading…';
+      entry.message = entry.progress >= 0.99 ? 'Saving to TeraBox…' : 'Uploading to TeraBox…';
       updateRow(entry);
     });
 
@@ -676,10 +776,24 @@ function uploadOne(entry) {
     xhr.addEventListener('abort', () => reject(new Error('Upload cancelled')));
 
     const form = new FormData();
-    form.append('uploader', els.uploaderInput.value.trim());
+    form.append('uploader', uploader);
+    if (name) form.append('name', name);
     form.append('file', entry.file);
     xhr.send(form);
   });
+}
+
+async function uploadOne(entry) {
+  const uploader = els.uploaderInput.value.trim();
+  const plan = await apiJson('/api/upload/plan', {
+    name: entry.file.name,
+    size: entry.file.size,
+    uploader,
+  });
+  if (plan.mode === 'b2' || plan.mode === 's3') {
+    return directUpload(entry, plan);
+  }
+  return uploadToTeraBox(entry, uploader, plan.name);
 }
 
 async function startUpload() {

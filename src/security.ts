@@ -14,14 +14,19 @@ export function canonicalPath(pathname: string): string {
   return lower.length > 1 ? lower.replace(/\/+$/, '') || '/' : lower;
 }
 
-// Media may be redirected to a presigned URL on the fast-cache bucket origin.
-const STORAGE_ORIGIN = (() => {
+// Media and direct uploads use presigned URLs on the configured bucket origins.
+function originOf(endpoint: string): string {
   try {
-    return cfg.storage.endpoint ? new URL(cfg.storage.endpoint).origin : '';
+    return endpoint ? new URL(endpoint).origin : '';
   } catch {
     return '';
   }
-})();
+}
+const STORAGE_ORIGIN = originOf(cfg.storage.endpoint);
+const STAGING_ORIGIN = originOf(cfg.staging.endpoint);
+const BUCKET_ORIGINS = [...new Set([STORAGE_ORIGIN, STAGING_ORIGIN].filter(Boolean))];
+const BUCKET_ORIGIN_LIST = BUCKET_ORIGINS.length ? ` ${BUCKET_ORIGINS.join(' ')}` : '';
+const CONNECT_ORIGINS = BUCKET_ORIGINS.length ? ` ${BUCKET_ORIGINS.join(' ')}` : '';
 
 /** Response headers applied to every route (pages, APIs, proxied media). */
 export function securityHeaders(req: Request, res: Response, next: NextFunction): void {
@@ -37,12 +42,12 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
       "form-action 'self'",
       "script-src 'self'",
       "style-src 'self'",
-      // Cached media is served with a 302 to the bucket origin; images use the
-      // same redirect, so both directives must include that origin.
-      `img-src 'self' data: blob:${STORAGE_ORIGIN ? ` ${STORAGE_ORIGIN}` : ''}`,
-      `media-src 'self' blob:${STORAGE_ORIGIN ? ` ${STORAGE_ORIGIN}` : ''}`,
+      // Cached/staged media is served with a 302 to the bucket origin; images
+      // use the same redirect. Browser uploads PUT parts straight to the bucket.
+      `img-src 'self' data: blob:${BUCKET_ORIGIN_LIST}`,
+      `media-src 'self' blob:${BUCKET_ORIGIN_LIST}`,
       "font-src 'self'",
-      "connect-src 'self'",
+      `connect-src 'self'${CONNECT_ORIGINS}`,
       "worker-src 'self' blob:",
       "child-src 'self' blob:",
       "manifest-src 'self'",

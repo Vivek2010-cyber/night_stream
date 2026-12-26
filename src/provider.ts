@@ -29,6 +29,13 @@ export interface UploadResult {
   size: number;
 }
 
+/** Random-access byte source so big staged files never need a full local copy. */
+export interface UploadSource {
+  size: number;
+  /** Read [start, start + length); may return fewer bytes only at EOF. */
+  read(start: number, length: number): Promise<Buffer>;
+}
+
 export interface Provider {
   readonly name: string;
   list(dir: string): Promise<MediaItem[]>;
@@ -52,6 +59,8 @@ export interface Provider {
   account(): Promise<AccountInfo | null>;
   /** Upload a local temp file into a remote folder. */
   upload?(filePath: string, fileName: string, remoteDir: string): Promise<UploadResult>;
+  /** Upload from a random-access source (e.g. a staged S3/B2 object). */
+  uploadFromSource?(source: UploadSource, fileName: string, remoteDir: string): Promise<UploadResult>;
   /** Mock mode only: a local file that can be served with Range support. */
   localFile?(fsid: string): string | null;
 }

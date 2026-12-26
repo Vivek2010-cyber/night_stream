@@ -17,9 +17,25 @@ services:
       # Uploads from the UI land here (friends can add files to the library).
       - key: UPLOAD_DIR
         value: /Community
-      # Per-file upload cap in MB. Keep this modest on the free Render plan.
+      # Per-file upload cap in MB. TeraBox free accounts allow up to 4 GB.
+      # Large uploads go straight from the browser to B2/S3 (not through Render).
       - key: UPLOAD_MAX_MB
-        value: 512
+        value: 4096
+      # Size routing: <=50 MB permanent B2, <=1280 MB B2 hot, >1280 MB S3 staging.
+      - key: SMALL_B2_MAX_MB
+        value: 50
+      - key: HOT_B2_MAX_MB
+        value: 1280
+      - key: IDLE_MOVE_DAYS
+        value: 7
+      # Shared Backblaze B2 budget: cache (4) + permanent/hot files (4) = 8 GB
+      # of the free 10 GB account, leaving headroom for metadata and retries.
+      - key: B2_POOL_MAX_GB
+        value: 8
+      - key: B2_PRIMARY_MAX_GB
+        value: 4
+      - key: SWEEP_INTERVAL_MIN
+        value: 15
       # Your region redirects to 1024terabox.com, and the session is served from
       # dm.1024terabox.com. Change back to terabox.com if TeraBox changes this.
       - key: TERABOX_DOMAIN
@@ -39,6 +55,17 @@ services:
       - key: S3_APP_KEY
         sync: false
       - key: CACHE_MAX_GB
-        value: 8
+        value: 4
+      # Dedicated AWS S3 staging bucket for files above HOT_B2_MAX_MB.
+      - key: STAGING_S3_ENDPOINT
+        sync: false
+      - key: STAGING_S3_REGION
+        sync: false
+      - key: STAGING_S3_BUCKET
+        sync: false
+      - key: STAGING_S3_KEY_ID
+        sync: false
+      - key: STAGING_S3_APP_KEY
+        sync: false
       - key: NODE_ENV
         value: production

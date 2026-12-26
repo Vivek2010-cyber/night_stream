@@ -69,21 +69,31 @@ npm start                        # http://localhost:3000
 | `TERABOX_HOST` | no | `www.<domain>` | Override just the API host (e.g. `dm.1024terabox.com`) while keeping `TERABOX_DOMAIN` as the registrable domain. |
 | `SESSION_SECRET` | recommended | random per boot | Signs session cookies and media tokens. Set it in production, otherwise every restart logs everyone out. |
 | `TERABOX_ROOT` | no | `/` | Folder exposed as the library root. Browsing, search results and streams are confined to it. |
-| `UPLOAD_MAX_MB` | no | `512` | Maximum size per uploaded file, in MB (1–4096). TeraBox caps free accounts at 4 GB per file. |
+| `UPLOAD_MAX_MB` | no | `4096` | Maximum size per uploaded file, in MB (1–4096). TeraBox caps free accounts at 4 GB per file. |
 | `UPLOAD_DIR` | no | `<TERABOX_ROOT>/Community` | Remote folder where UI uploads are saved. A display name creates `<dir>/<name>/`. |
+| `SMALL_B2_MAX_MB` | no | `50` | Files up to this size go to B2 permanently (when B2 is configured). |
+| `HOT_B2_MAX_MB` | no | `1280` | Files above `SMALL_B2_MAX_MB` and up to this size go to the B2 hot tier (1280 MB = 1.25 GiB). |
+| `IDLE_MOVE_DAYS` | no | `7` | Days without a play/download before a B2-hot or S3-staged file is moved to TeraBox. Access resets the timer. |
+| `SWEEP_INTERVAL_MIN` | no | `15` | Minutes between background idle-move/cleanup sweeps (plus one catch-up run shortly after boot/wake). |
+| `B2_POOL_MAX_GB` | no | `8` | Shared B2 budget across the playback cache + small/hot primary files on the free 10 GB account. |
+| `B2_PRIMARY_MAX_GB` | no | `4` | Max B2 managed files (small + hot), clamped so `cache + primary <= pool`. Overflow spills to S3 staging. |
 | `PORT` | no | `3000` | Render sets this automatically. |
 | `TRUST_PROXY` | no | `0` | Number of reverse proxies in front of the app (Express `trust proxy`). The default trusts no forwarding headers, which is safe when Node is exposed directly. Set to `1` behind one proxy; `render.yaml` already sets `1` for Render. |
 | `MEDIA_HOSTS` | no | TeraBox domains | Comma-separated allowlist of hostnames the media proxy may fetch from. Extend it only if TeraBox starts serving from a new CDN domain. |
 | `TERABOX_STREAM_UA` | no | Chrome UA | User-Agent used for CDN requests. |
 | `HLS_QUALITY` | no | `720` | Default transcode quality (`240`–`1080`). |
 | `PREFETCH_DLINKS` | no | `6` | Resolve download links for the first N playable items in each folder listing, so pressing play is instant instead of waiting on a TeraBox API round trip. `0` disables. |
-| `S3_ENDPOINT` | no | — | Fast cache: S3-compatible endpoint URL (e.g. `https://s3.us-west-004.backblazeb2.com`). |
-| `S3_REGION` | no | `us-east-1` | Fast cache: bucket region (B2: the region in your endpoint, e.g. `us-west-004`). |
-| `S3_BUCKET` | no | — | Fast cache: bucket name. |
-| `S3_KEY_ID` / `S3_APP_KEY` | no | — | Fast cache: S3 application key ID and secret (B2 Application Key). |
-| `S3_PREFIX` | no | `media/` | Fast cache: key prefix inside the bucket. |
+| `S3_ENDPOINT` | no | — | Fast cache + B2 hot tier: S3-compatible endpoint URL (e.g. `https://s3.us-west-004.backblazeb2.com`). |
+| `S3_REGION` | no | `us-east-1` | Fast cache + B2 hot tier: bucket region (B2: the region in your endpoint, e.g. `us-west-004`). |
+| `S3_BUCKET` | no | — | Fast cache + B2 hot tier: bucket name. |
+| `S3_KEY_ID` / `S3_APP_KEY` | no | — | Fast cache + B2 hot tier: S3 application key ID and secret (B2 Application Key). |
+| `S3_PREFIX` | no | `media/` | Fast cache: key prefix inside the bucket. Managed small/hot files live under separate `hot/` and `hot-meta/` prefixes so cache eviction never touches them. |
 | `AUTO_CACHE` | no | on | `0` disables starting a background copy on first play. Auto-cache applies to video/audio only; images and documents are cached only when requested explicitly. |
-| `CACHE_MAX_GB` | no | `8` | Evict oldest cached files once the bucket holds more than this; `0` = no cap. |
+| `CACHE_MAX_GB` | no | `4` | Evict oldest cached files once the bucket holds more than this; `0` = no cap. The default reserves room for hot files inside the shared B2 budget. |
+| `STAGING_S3_ENDPOINT` | no | — | Dedicated S3 staging bucket endpoint (e.g. `https://s3.ap-south-1.amazonaws.com`) for uploads above `HOT_B2_MAX_MB`. |
+| `STAGING_S3_REGION` | no | `us-east-1` | S3 staging bucket region (e.g. `ap-south-1`). |
+| `STAGING_S3_BUCKET` | no | — | S3 staging bucket name (private, Block all public access on). |
+| `STAGING_S3_KEY_ID` / `STAGING_S3_APP_KEY` | no | — | Least-privilege S3 access key limited to the staging bucket. |
 | `INSECURE_COOKIES` | no | off | Set to `1` only for plain-HTTP LAN use. |
 | `MOCK` | no | off | `1` = local demo library. Refused when `NODE_ENV=production`. |
 
@@ -112,11 +122,14 @@ npm start                        # http://localhost:3000
   used. That makes redeploys free of data loss.
 - **Bandwidth:** all video bytes pass through your Render service, because TeraBox download links are
   short-lived and often cookie-bound. Watch your plan's egress quota.
-- **Uploads:** each upload is buffered to a temporary local file, then hashed and sent to TeraBox by the
-  server. The uploaded file lives in TeraBox, so it survives redeploys and sleep; only the job is lost
-  if the instance restarts mid-upload. Keep `UPLOAD_MAX_MB` modest on the free plan (512 MB RAM and an
-  ephemeral disk), and expect TeraBox uploads to be much slower than downloads (~hundreds of KB/s from
-  some regions).
+- **Uploads:** files are uploaded straight from the browser to B2 or S3 staging in 8 MB multipart
+  parts when `S3_*` / `STAGING_S3_*` are configured, so Render never buffers a 500 MB–4 GB file. Each
+  part is a short-lived presigned PUT and completion checks the final object size before the file
+  appears in the library. Only the TeraBox fallback path (small files when B2 is full/unconfigured)
+  still uses the server temp disk. The uploaded file lives in B2/S3/TeraBox, so it survives redeploys
+  and sleep; an interrupted multipart upload is aborted after 24 hours. TeraBox uploads are much
+  slower than downloads (~hundreds of KB/s from some regions), which is why hot/staged files move
+  asynchronously in the background after their idle week.
 - **Region:** pick a region close to your viewers; TeraBox CDN latency varies a lot by region.
 - **Custom domain:** add it under Settings → Custom Domain (Render provides TLS).
 
@@ -130,9 +143,13 @@ All routes except `/healthz`, `/login`, `/api/login` and static assets require a
 | `GET` | `/api/search?q=term` | Recursive name search |
 | `GET` | `/api/status` | Provider, root, quota/login info |
 | `GET` | `/api/diag/stream?fsid=…` | Speed test: link-resolve time + link TTFB + CDN throughput (MB/s) for one file |
-| `GET` | `/api/upload/info` | Upload availability + per-file limit |
-| `POST` | `/api/upload` | Upload one file (`multipart/form-data`: `file`, optional `uploader`) |
-| `GET` | `/api/stream/:fsid` | Range-aware media proxy (`?dl=1&name=…` to download) |
+| `GET` | `/api/upload/info` | Upload availability, per-file limit and tier thresholds |
+| `POST` | `/api/upload/plan` | Choose B2/S3/TeraBox for a file and start a direct multipart upload (`JSON`: `name`, `size`, `uploader`) |
+| `POST` | `/api/upload/part-url` | Get a short-lived presigned PUT URL for one multipart part (`JSON`: `id`, `partNumber`) |
+| `POST` | `/api/upload/complete` | Verify and finalize parts (`JSON`: `id`, `parts`); returns the library item |
+| `POST` | `/api/upload/abort` | Cancel an in-progress multipart upload (`JSON`: `id`) |
+| `POST` | `/api/upload` | Legacy/fallback single-file upload (`multipart/form-data`: `file`, optional `uploader`, `name`) |
+| `GET` | `/api/stream/:fsid` | Range-aware media proxy or presigned bucket redirect (`?dl=1&name=…` to download) |
 | `GET` | `/api/thumb?t=…` | Signed thumbnail proxy |
 | `GET` | `/api/hls?p=/path/file.mkv&q=720` | Rewritten HLS playlist for transcoding |
 | `GET` | `/api/hls/seg?t=…` | Signed HLS segment/key proxy |
@@ -187,16 +204,52 @@ How it behaves:
   npm run upload-url -- 400770110314360 "movie.mkv" --hours 12
   ```
 
-- Files uploaded through the site still go to TeraBox; they get cached the first time they are played.
-- `CACHE_MAX_GB` (default 8) evicts the oldest cached files when the bucket grows past the cap.
+- Files uploaded through the site still go to TeraBox when no managed B2/staging tier is configured; they get cached the first time they are played.
+- `CACHE_MAX_GB` (default 4) evicts the oldest cached files when the bucket grows past the cap.
+
+## Tiered upload storage (B2 hot + S3 staging → TeraBox)
+
+When `S3_*` (existing Backblaze B2 bucket) and/or `STAGING_S3_*` (dedicated AWS S3 staging bucket) are configured, new uploads are routed by exact size:
+
+| File size | First stop | After 7 days without access |
+| --- | --- | --- |
+| ≤ 50 MB | B2 permanently (`hot/` prefix) | stays in B2 |
+| > 50 MB and ≤ 1.25 GiB (1280 MiB) | B2 hot tier (`hot/` prefix) | upload to TeraBox → verify → delete B2 copy |
+| > 1.25 GiB | S3 staging bucket (`staging/` prefix) | upload to TeraBox → verify → delete S3 copy |
+
+- **Idle timer:** upload time starts the clock. A play or download (`GET`/`HEAD` on `/api/stream/:id`) resets it and keeps hot files in B2/S3; browsing and search do not. Exact boundary sizes stay in the lower tier (50 MB → B2 permanent, 1280 MiB → B2 hot, 1280 MiB + 1 byte → S3).
+- **Browser → bucket multipart:** `/api/upload/plan` chooses the tier and creates an 8 MB-part multipart upload; the browser uploads parts directly to B2/S3 with 15-minute presigned PUT URLs and posts the ETags to `/api/upload/complete`. The server verifies the final object size before the item appears in the library, so no 500 MB–4 GB file passes through Render's disk or memory. Interrupted multipart uploads are aborted after 24 hours.
+- **Safe background moves:** a sweeper runs shortly after boot (catch-up after Render sleep) and every `SWEEP_INTERVAL_MIN` minutes. It uploads the staged object to TeraBox, verifies TeraBox accepted the same size, persists the moved state, then deletes the B2/S3 source. On any failure the source stays in place and retries later; a delete/cleanup failure never re-uploads a duplicate because the verified TeraBox location is saved first.
+- **Stable library entry:** moved files keep the same visible name/path. If TeraBox renamed a colliding name (e.g. `movie (1).mp4`), a tiny metadata alias hides the renamed raw item, keeps the original entry/id, and streams via the renamed TeraBox object. Exact-name moves fall back to the normal TeraBox library item.
+- **Shared B2 budget:** B2's free 10 GB is split by `B2_POOL_MAX_GB=8` into `CACHE_MAX_GB=4` playback cache + `B2_PRIMARY_MAX_GB=4` small/hot files (the primary value is clamped so the sum never exceeds the pool). Metadata lives under `hot-meta/` and `staging-meta/`, separate from the cache's `media/` prefix, so cache eviction cannot delete primary files. Near the B2 cap, the sweeper demotes the oldest idle non-permanent hot files first; new >50 MB uploads that still do not fit spill to S3 staging (small files fall back to TeraBox if B2 is full and S3 is not allowed for them).
+- **Bucket requirements:** keep both buckets private with public access blocked. Uploads need browser CORS exposing `ETag`, e.g. for the S3 staging bucket:
+
+  ```json
+  [
+    {
+      "AllowedOrigins": ["https://night-stream.onrender.com"],
+      "AllowedMethods": ["PUT", "GET", "HEAD"],
+      "AllowedHeaders": ["*"],
+      "ExposeHeaders": ["ETag"],
+      "MaxAgeSeconds": 3600
+    }
+  ]
+  ```
+
+  Configure equivalent CORS rules on the B2 bucket (allow `s3_put`/PUT from the app origin, expose `ETag`; add `http://localhost:3000` only for local development). The staging IAM key needs bucket list/location plus object get/put/delete and multipart abort/list permissions; keep it in Render environment variables only. The browser receives short-lived presigned URLs, never bucket keys.
+- **Optional staging env:** `STAGING_S3_ENDPOINT=https://s3.ap-south-1.amazonaws.com`, `STAGING_S3_REGION=ap-south-1`, `STAGING_S3_BUCKET=night-stream`, `STAGING_S3_KEY_ID`, `STAGING_S3_APP_KEY`.
+- `npm test` runs the unit/integration suite against a local stub S3 and a fake provider: routing boundaries, hash compatibility, merge/alias behavior, 7-day idle reset, verified-move delete safety, retry behavior and stale-upload cleanup.
 
 ## How it works
 
 - `src/terabox.ts` wraps [`terabox-api`](https://www.npmjs.com/package/terabox-api): list, search,
   `download()` to obtain a direct link, and a direct call to TeraBox's `/api/streaming` for HLS.
-- Uploads hash the temp file (MD5 + CRC-32, 4 MB chunks), call TeraBox `precreate`, upload missing
-  chunks (`superfile2`), then `create` the file entry. Missing `/Community` folders are created first;
-  name collisions get a ` (1)` suffix instead of overwriting.
+- Uploads either go directly from the browser to B2/S3 multipart parts (with the server only issuing
+  presigned URLs and verifying completion) or, on the TeraBox fallback path, hash the temp file
+  (MD5 + CRC-32, 4 MB chunks), call TeraBox `precreate`, upload missing chunks (`superfile2`), then
+  `create` the file entry. Both TeraBox upload paths validate chunk MD5s and use the same hashing
+  helpers in `src/terabox.ts`; idle moves/sweeping live in `src/managed.ts`. Missing `/Community`
+  folders are created first; name collisions get a ` (1)` suffix instead of overwriting.
 - Folder listings are cached for 30 seconds and coalesced with single-flight. The **Refresh**
   button (or returning to the tab) re-reads the folder from TeraBox, so files you add or delete in
   the TeraBox app show up without waiting for the cache.
