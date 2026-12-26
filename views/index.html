@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#ffffff" />
     <meta
       name="description"
-      content="Night_stream — a private media library by Vivek. Fast cached playback, simple access, and a clean library for every screen."
+      content="Night_stream — a private media library by Vivek. Direct uploads up to 4 GB, smart B2 and S3 tiers, and clean playback on every screen."
     />
     <title>Night_stream · Vivek</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -60,7 +60,7 @@
           <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span>Night_stream · Private media library</p>
           <h1 id="hero-title">Your private library, <span>ready to stream.</span></h1>
           <p class="hero-lead">
-            Night_stream keeps your media organized, private, and instantly playable — with a fast cache, clean folders, and playback built for every screen.
+            Night_stream keeps your media private, organized, and ready to stream — with direct uploads up to 4 GB, smart B2 + S3 storage tiers, and automatic archiving for files that go idle.
           </p>
           <div class="hero-actions">
             <a class="primary" href="#library">Open library</a>
@@ -72,11 +72,22 @@
           <div class="hero-box">
             <span class="box-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z" stroke-linejoin="round" />
+                <path d="M12 16V5m0 0L7.5 9.5M12 5l4.5 4.5" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M5 15.5v2A2.5 2.5 0 0 0 7.5 20h9a2.5 2.5 0 0 0 2.5-2.5v-2" stroke-linecap="round" />
               </svg>
             </span>
-            <strong>Fast cache</strong>
-            <span>Resumable B2 copies for instant playback.</span>
+            <strong>Direct 4 GB uploads</strong>
+            <span>Files go straight to private storage in 8 MB parts — no whole-file server buffer.</span>
+          </div>
+          <div class="hero-box">
+            <span class="box-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3Z" stroke-linejoin="round" />
+                <path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16.5 12 21l8.5-4.5" stroke-linejoin="round" />
+              </svg>
+            </span>
+            <strong>Smart storage tiers</strong>
+            <span>≤ 50 MB stays in B2. Larger files use B2 hot or S3 staging by size.</span>
           </div>
           <div class="hero-box">
             <span class="box-icon" aria-hidden="true">
@@ -96,16 +107,7 @@
               </svg>
             </span>
             <strong>Instant playback</strong>
-            <span>Direct CDN redirects when the cache is ready.</span>
-          </div>
-          <div class="hero-box">
-            <span class="box-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2.5h7A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z" />
-              </svg>
-            </span>
-            <strong>Always organized</strong>
-            <span>Folders, search, and resume playback in one place.</span>
+            <span>Ready files redirect straight to short-lived private storage links.</span>
           </div>
         </div>
       </section>
@@ -166,8 +168,8 @@
                 <path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
               </svg>
             </span>
-            <h3>Cached for speed</h3>
-            <p>Resumable 8 MB copies and checksum dedupe keep popular files ready when you press play.</p>
+            <h3>Tiered for speed</h3>
+            <p>Small files stay permanently in B2, while hot and staged files redirect straight to short-lived private playback links.</p>
             <a class="card-button" href="#how-it-works">See how it works</a>
           </article>
 
@@ -190,7 +192,7 @@
               </svg>
             </span>
             <h3>Built in the open</h3>
-            <p>Node.js, TypeScript, and Express on Render, with the full project code available on GitHub.</p>
+            <p>Node.js, TypeScript, Express, and private object storage — with the full project code available on GitHub.</p>
             <a class="card-button" href="https://github.com/Vivek2010-cyber" target="_blank" rel="noreferrer">View GitHub ↗</a>
           </article>
         </div>
@@ -199,42 +201,42 @@
       <section class="section" id="how-it-works" aria-labelledby="feature-title">
         <div class="section-head-lg">
           <div>
-            <p class="section-kicker">Featured build</p>
-            <h2 id="feature-title">Night_stream on Render.</h2>
+            <p class="section-kicker">Storage engine</p>
+            <h2 id="feature-title">The right tier for every file.</h2>
           </div>
-          <p class="section-lead">How a slow source becomes instant playback, without exposing your storage.</p>
+          <p class="section-lead">Size-aware routing keeps new files fast and archives idle ones without changing their place in your library.</p>
         </div>
 
         <div class="feature-box">
           <div class="feature-copy">
             <div class="pill-row">
-              <span class="pill">Media server</span>
-              <span class="pill">Fast cache</span>
-              <span class="pill">Private access</span>
+              <span class="pill">Direct multipart</span>
+              <span class="pill">B2 + S3 tiers</span>
+              <span class="pill">7-day archive</span>
             </div>
 
-            <h3 class="feature-title">Slow source. Instant playback.</h3>
+            <h3 class="feature-title">Upload once. Play instantly. Archive safely.</h3>
             <p>
-              Night_stream sits in front of TeraBox as a private proxy. A small Backblaze B2 cache holds resumable copies with MD5 dedupe, then redirects straight to the CDN with short-lived links.
+              Night_stream picks storage by file size. Small and hot files live in Backblaze B2, huge uploads stage in an Amazon S3 bucket, and anything left idle for 7 days moves to TeraBox in the background — only after the archive copy is verified.
             </p>
 
             <ul class="feature-list">
               <li>
                 <span class="check" aria-hidden="true">✓</span>
-                <span><strong>Instant playback</strong> — redirects straight to the B2 CDN.</span>
+                <span><strong>Up to 4 GB per file</strong> — direct browser multipart uploads in 8 MB parts, with no whole-file server buffer.</span>
               </li>
               <li>
                 <span class="check" aria-hidden="true">✓</span>
-                <span><strong>Private by default</strong> — secure sessions and rate limits.</span>
+                <span><strong>Size-aware routing</strong> — ≤ 50 MB to B2 permanently, ≤ 1.25 GB to B2 hot, and &gt; 1.25 GB to S3 staging.</span>
               </li>
               <li>
                 <span class="check" aria-hidden="true">✓</span>
-                <span><strong>Resumable &amp; deduped</strong> — 8 MB parts, stored once.</span>
+                <span><strong>Safe idle cleanup</strong> — playback or download resets the timer; source copies are deleted only after TeraBox verifies the move.</span>
               </li>
             </ul>
 
             <div class="tech-row" aria-label="Built with">
-              <span>Node.js</span><span>TypeScript</span><span>Express</span><span>Backblaze B2</span><span>HLS</span>
+              <span>Node.js</span><span>TypeScript</span><span>Express</span><span>Backblaze B2</span><span>AWS S3</span><span>TeraBox</span>
             </div>
 
             <div class="hero-actions">
@@ -246,20 +248,21 @@
           <div class="feature-visual">
             <div class="flow-panel">
               <div class="flow-title">
-                <span>Request flow</span>
-                <span class="flow-live"><span class="dot" aria-hidden="true"></span>Live path</span>
+                <span>Storage flow</span>
+                <span class="flow-live"><span class="dot" aria-hidden="true"></span>Size-aware path</span>
               </div>
 
-              <div class="flow-diagram" aria-label="TeraBox to Render to Backblaze B2 to Browser">
+              <div class="flow-diagram" aria-label="Browser uploads to B2 or S3 through Night_stream's size router, and idle files archive to TeraBox">
                 <div class="flow-node">
                   <span class="node-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                      <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9Z" />
-                      <path d="M4 10h16M8 15h4" stroke-linecap="round" />
+                      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+                      <path d="M3.5 9h17" />
+                      <circle cx="7" cy="6.8" r=".7" fill="currentColor" stroke="none" />
                     </svg>
                   </span>
-                  <strong>TeraBox</strong>
-                  <small>Source library</small>
+                  <strong>Browser</strong>
+                  <small>Upload or play</small>
                 </div>
 
                 <div class="flow-link" aria-hidden="true"></div>
@@ -270,8 +273,8 @@
                       <path d="M12 3v18M5 8l7-5 7 5M5 16l7 5 7-5" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
                   </span>
-                  <strong>Render</strong>
-                  <small>Private proxy</small>
+                  <strong>Night_stream</strong>
+                  <small>Plans the tier</small>
                 </div>
 
                 <div class="flow-link" aria-hidden="true"></div>
@@ -283,8 +286,8 @@
                       <path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
                     </svg>
                   </span>
-                  <strong>B2 cache</strong>
-                  <small>Private bucket</small>
+                  <strong>B2 / S3</strong>
+                  <small>Hot + staging</small>
                 </div>
 
                 <div class="flow-link" aria-hidden="true"></div>
@@ -292,24 +295,23 @@
                 <div class="flow-node">
                   <span class="node-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
-                      <path d="M3.5 9h17" />
-                      <circle cx="7" cy="6.8" r=".7" fill="currentColor" stroke="none" />
+                      <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h4l2 2.5h5A2.5 2.5 0 0 1 20 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z" />
+                      <path d="M8 14h8M12 11.5V16" stroke-linecap="round" />
                     </svg>
                   </span>
-                  <strong>Browser</strong>
-                  <small>Fast playback</small>
+                  <strong>TeraBox</strong>
+                  <small>Idle archive</small>
                 </div>
               </div>
 
               <div class="flow-result">
                 <div>
-                  <span class="result-label">Stream response</span>
-                  <code>302 → presigned CDN URL</code>
+                  <span class="result-label">Upload path</span>
+                  <code>browser → bucket · 8 MB parts</code>
                 </div>
                 <div>
-                  <span class="result-label">Cache lifetime</span>
-                  <code>6 h link · private bucket</code>
+                  <span class="result-label">Idle policy</span>
+                  <code>7 days → verify → archive</code>
                 </div>
               </div>
             </div>
@@ -341,7 +343,7 @@
               <span>Node.js</span>
               <span>Express</span>
               <span>Docker</span>
-              <span>Render</span>
+              <span>B2 + S3</span>
             </div>
             <div class="hero-actions">
               <a class="primary" href="https://github.com/Vivek2010-cyber" target="_blank" rel="noreferrer">Open GitHub profile ↗</a>
@@ -468,6 +470,27 @@
           <strong>Drop files here</strong>
           <span>or click to browse · <span id="uploadLimit">up to 4 GB</span> per file</span>
           <input id="fileInput" type="file" multiple hidden />
+        </div>
+
+        <div class="tier-guide hidden" id="tierGuide" aria-label="Upload storage tiers">
+          <div class="tier-guide-head">
+            <strong>Where your files go</strong>
+            <span id="uploadModeNote">Direct upload to private storage</span>
+          </div>
+          <ul class="tier-list">
+            <li class="tier-item">
+              <span class="tier-limit">≤ <span id="tierSmall">50 MB</span></span>
+              <span class="tier-dest"><strong>B2</strong> · permanent</span>
+            </li>
+            <li class="tier-item">
+              <span class="tier-limit">≤ <span id="tierHot">1.25 GB</span></span>
+              <span class="tier-dest"><strong>B2 hot</strong> · TeraBox after <span class="tier-idle">7</span> idle days</span>
+            </li>
+            <li class="tier-item">
+              <span class="tier-limit">&gt; <span id="tierLarge">1.25 GB</span></span>
+              <span class="tier-dest"><strong>S3 staging</strong> · TeraBox after <span class="tier-idle">7</span> idle days</span>
+            </li>
+          </ul>
         </div>
 
         <ul class="upload-list" id="uploadList"></ul>

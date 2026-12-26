@@ -770,6 +770,15 @@ try {
     const pageCsp = page.headers.get('content-security-policy') || '';
     assert.ok(pageCsp.includes(endpoint), 'CSP should allow staging/B2 origin');
 
+    const infoRes = await fetch(`${appOrigin}/api/upload/info`, { headers: { cookie } });
+    assert.equal(infoRes.status, 200);
+    const uploadInfo = await infoRes.json();
+    assert.equal(uploadInfo.managed, true);
+    assert.equal(uploadInfo.maxBytes, 4096 * MiB);
+    assert.equal(uploadInfo.smallMaxBytes, 1 * MiB);
+    assert.equal(uploadInfo.hotMaxBytes, 3 * MiB);
+    assert.equal(uploadInfo.idleMoveDays, 7);
+
     // Route-level multipart upload from plan -> presigned PUT -> complete.
     const routeSize = 512 * 1024;
     const routeBody = Buffer.alloc(routeSize, 0x7a);

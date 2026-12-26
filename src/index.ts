@@ -515,6 +515,7 @@ app.get('/api/upload/info', (_req, res) => {
     managed: managedEnabled,
     smallMaxBytes: cfg.smallB2MaxBytes,
     hotMaxBytes: cfg.hotB2MaxBytes,
+    idleMoveDays: cfg.idleMoveDays,
   });
 });
 

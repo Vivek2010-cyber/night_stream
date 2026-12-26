@@ -1927,6 +1927,79 @@ body.modal-open {
   box-shadow: 0 0 0 3px rgba(91, 76, 245, 0.14);
 }
 
+.tier-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-soft);
+}
+
+.tier-guide-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.tier-guide-head strong {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tier-guide-head span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.tier-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tier-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 12px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+
+.tier-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.tier-limit {
+  flex: none;
+  min-width: 78px;
+  color: var(--accent-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.tier-dest {
+  color: var(--muted-2);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.tier-dest strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
 .dropzone {
   display: flex;
   flex-direction: column;

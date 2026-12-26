@@ -52,6 +52,11 @@ const els = {
   uploadLimit: document.getElementById('uploadLimit'),
   uploadDirLabel: document.getElementById('uploadDirLabel'),
   uploadView: document.getElementById('uploadView'),
+  tierGuide: document.getElementById('tierGuide'),
+  tierSmall: document.getElementById('tierSmall'),
+  tierHot: document.getElementById('tierHot'),
+  tierLarge: document.getElementById('tierLarge'),
+  uploadModeNote: document.getElementById('uploadModeNote'),
 };
 
 const ICONS = {
@@ -79,6 +84,16 @@ function fmtBytes(bytes) {
   const idx = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
   const value = n / 1024 ** idx;
   return `${value >= 100 || idx === 0 ? Math.round(value) : value.toFixed(1)} ${units[idx]}`;
+}
+
+// Tier limits are configured in MiB and should read exactly, e.g. 1.25 GB.
+function fmtThreshold(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '';
+  const mib = n / (1024 * 1024);
+  if (mib >= 1024) return `${Number((mib / 1024).toFixed(2))} GB`;
+  if (mib >= 1) return `${Number(mib.toFixed(2))} MB`;
+  return fmtBytes(n);
 }
 
 function fmtDate(seconds) {
@@ -534,7 +549,17 @@ if (state.q) {
 
 /* ------------------------------------------------------------------ uploads */
 const UPLOADER_KEY = 'night_stream.uploader';
-const uploadState = { enabled: false, maxBytes: 0, dir: '', files: [], busy: false };
+const uploadState = {
+  enabled: false,
+  managed: false,
+  maxBytes: 0,
+  smallMaxBytes: 0,
+  hotMaxBytes: 0,
+  idleMoveDays: 0,
+  dir: '',
+  files: [],
+  busy: false,
+};
 
 function setUploadStatus(text) {
   els.uploadStatus.textContent = text || '';
@@ -605,8 +630,11 @@ function updateRow(entry) {
     entry.pct.textContent = `${Math.round(entry.progress * 100)}%`;
     entry.msg.textContent = entry.message || 'Uploading…';
   } else if (entry.status === 'done') {
+    const storage = doneStorageLabel(entry);
     entry.pct.textContent = 'Done';
-    entry.msg.textContent = fmtBytes(entry.file.size);
+    entry.msg.textContent = storage
+      ? `${fmtBytes(entry.file.size)} · ${storage}`
+      : fmtBytes(entry.file.size);
   } else {
     entry.pct.textContent = 'Failed';
     entry.msg.textContent = entry.message || 'Upload failed';
@@ -688,7 +716,14 @@ async function directUpload(entry, plan) {
   const totalParts = Math.ceil(entry.file.size / partSize);
   const etags = new Array(totalParts);
   const loaded = new Array(totalParts).fill(0);
-  const label = plan.mode === 's3' ? 'S3 staging' : 'B2';
+  const label =
+    plan.mode === 's3'
+      ? 'S3 staging'
+      : uploadState.smallMaxBytes && entry.file.size <= uploadState.smallMaxBytes
+        ? 'B2 permanent'
+        : uploadState.smallMaxBytes
+          ? 'B2 hot'
+          : 'B2';
   let nextPart = 0;
   let firstError = null;
 
@@ -783,6 +818,16 @@ function uploadToTeraBox(entry, uploader, name) {
   });
 }
 
+function doneStorageLabel(entry) {
+  if (entry.storage === 's3') return 'S3 staging';
+  if (entry.storage === 'b2') {
+    if (!uploadState.smallMaxBytes) return 'B2';
+    return entry.file.size <= uploadState.smallMaxBytes ? 'B2 permanent' : 'B2 hot';
+  }
+  if (entry.storage === 'terabox') return 'TeraBox';
+  return '';
+}
+
 async function uploadOne(entry) {
   const uploader = els.uploaderInput.value.trim();
   const plan = await apiJson('/api/upload/plan', {
@@ -791,9 +836,13 @@ async function uploadOne(entry) {
     uploader,
   });
   if (plan.mode === 'b2' || plan.mode === 's3') {
-    return directUpload(entry, plan);
+    const result = await directUpload(entry, plan);
+    entry.storage = result?.storage || plan.tier || plan.mode;
+    return result;
   }
-  return uploadToTeraBox(entry, uploader, plan.name);
+  const result = await uploadToTeraBox(entry, uploader, plan.name);
+  entry.storage = 'terabox';
+  return result;
 }
 
 async function startUpload() {
@@ -868,10 +917,32 @@ async function initUpload() {
     if (!info.enabled) return;
 
     uploadState.enabled = true;
+    uploadState.managed = Boolean(info.managed);
     uploadState.maxBytes = Number(info.maxBytes) || 0;
+    uploadState.smallMaxBytes = Number(info.smallMaxBytes) || 0;
+    uploadState.hotMaxBytes = Number(info.hotMaxBytes) || 0;
+    uploadState.idleMoveDays = Number(info.idleMoveDays) || 0;
     uploadState.dir = info.dir || '/Community';
     els.uploadLimit.textContent = `up to ${fmtBytes(uploadState.maxBytes)}`;
     els.uploadDirLabel.textContent = uploadState.dir;
+
+    if (uploadState.managed) {
+      if (els.tierSmall && uploadState.smallMaxBytes) {
+        els.tierSmall.textContent = fmtThreshold(uploadState.smallMaxBytes);
+      }
+      if (uploadState.hotMaxBytes) {
+        if (els.tierHot) els.tierHot.textContent = fmtThreshold(uploadState.hotMaxBytes);
+        if (els.tierLarge) els.tierLarge.textContent = fmtThreshold(uploadState.hotMaxBytes);
+      }
+      if (uploadState.idleMoveDays) {
+        for (const node of els.tierGuide?.querySelectorAll('.tier-idle') || []) {
+          node.textContent = String(uploadState.idleMoveDays);
+        }
+      }
+      els.uploadModeNote.textContent = 'Direct upload to private storage';
+      els.tierGuide.classList.remove('hidden');
+    }
+
     els.uploadBtn.classList.remove('hidden');
 
     try {
